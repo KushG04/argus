@@ -1,0 +1,25 @@
+{
+  "productName": "Argus",
+  "version": "0.3.0",
+  "identifier": "dev.kushgupta.argus",
+  "build": { "frontendDist": "../dist", "beforeBuildCommand": "npm run build" },
+  "app": {
+    "windows": [
+      {
+        "title": "Argus",
+        "width": 1080,
+        "height": 735,
+        "minWidth": 880,
+        "minHeight": 650
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src data: 'self'; style-src 'self' 'unsafe-inline'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app"],
+    "icon": ["icons/icon.png", "icons/icon.icns"]
+  }
+}

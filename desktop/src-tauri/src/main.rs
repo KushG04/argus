@@ -1,0 +1,300 @@
+use serde_json::{json, Value};
+use std::{
+    io::{BufRead, BufReader, Write},
+    process::{Child, Command, Stdio},
+    sync::Mutex,
+    thread,
+    time::Duration,
+};
+use tauri::{
+    menu::{Menu, MenuItem},
+    tray::TrayIconBuilder,
+    AppHandle, Manager,
+};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+
+#[derive(Default)]
+struct Engine {
+    child: Option<Child>,
+    latest: Value,
+    serial: u64,
+    settings: Value,
+    keys: Vec<String>,
+}
+type Shared = Mutex<Engine>;
+fn state(app: &AppHandle) -> &Shared {
+    app.state::<Shared>().inner()
+}
+fn stop(e: &mut Engine) {
+    e.serial += 1;
+    e.latest = json!({"state":"off"});
+    if let Some(mut child) = e.child.take() {
+        if let Some(mut input) = child.stdin.take() {
+            let _ = writeln!(input, "1 stop");
+        }
+        for _ in 0..40 {
+            if let Ok(Some(_)) = child.try_wait() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+fn settings(value: &Value) -> Result<(u64, u64, &str), String> {
+    if !matches!(value["shortcuts"].as_str(), Some("standard" | "alternate")) {
+        return Err("Invalid shortcuts".into());
+    }
+    match (
+        value["camera"].as_u64(),
+        value["fps"].as_u64(),
+        value["mode"].as_str(),
+    ) {
+        (Some(c @ 0..=9), Some(f @ (15 | 30 | 60)), Some(m @ ("absolute" | "relative"))) => {
+            Ok((c, f, m))
+        }
+        _ => Err("Invalid tracking settings".into()),
+    }
+}
+#[tauri::command]
+fn control(app: AppHandle, action: String) -> Result<(), String> {
+    let mut e = state(&app).lock().unwrap();
+    match action.as_str() {
+        "stop" => stop(&mut e),
+        "start" if e.child.is_none() => {
+            let (camera, fps, mode) = settings(&e.settings)?;
+            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine");
+            if !root.join("hand.task").exists() {
+                return Err("Missing engine/hand.task".into());
+            }
+            let mut child = Command::new(root.join(".venv/bin/python"))
+                .current_dir(root)
+                .args([
+                    "-u",
+                    "-m",
+                    "argus_engine.desktop",
+                    &camera.to_string(),
+                    &fps.to_string(),
+                    mode,
+                ])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .map_err(|err| format!("Python engine unavailable: {err}"))?;
+            let output = child.stdout.take().unwrap();
+            e.child = Some(child);
+            e.latest = json!({"state":"starting"});
+            e.serial += 1;
+            let id = e.serial;
+            let handle = app.clone();
+            thread::spawn(move || {
+                for line in BufReader::new(output).lines().map_while(Result::ok) {
+                    let Ok(msg) = serde_json::from_str::<Value>(&line) else {
+                        continue;
+                    };
+                    if msg["version"] != 1
+                        || !matches!(
+                            msg["state"].as_str(),
+                            Some("preview" | "active" | "arming" | "error")
+                        )
+                    {
+                        continue;
+                    }
+                    let mut s = state(&handle).lock().unwrap();
+                    if s.serial != id {
+                        return;
+                    }
+                    s.latest = msg;
+                }
+                let mut s = state(&handle).lock().unwrap();
+                if s.serial == id {
+                    let error = s.latest["error"].clone();
+                    let success = s
+                        .child
+                        .as_mut()
+                        .and_then(|c| c.wait().ok())
+                        .is_some_and(|r| r.success());
+                    s.child = None;
+                    s.latest = if error.is_string() {
+                        json!({"state":"error","error":error})
+                    } else if success {
+                        json!({"state":"off"})
+                    } else {
+                        json!({"state":"error","error":"Engine exited. Check camera permissions and engine installation."})
+                    };
+                }
+            });
+        }
+        "pause" | "activate" => {
+            if action == "activate" && (e.latest["state"] != "preview" || e.keys.len() != 2) {
+                return Err("Preview and emergency shortcut must be available".into());
+            }
+            let input = e
+                .child
+                .as_mut()
+                .and_then(|p| p.stdin.as_mut())
+                .ok_or("Camera is off")?;
+            writeln!(input, "1 {action}").map_err(|err| err.to_string())?;
+        }
+        _ => return Err("Command unavailable".into()),
+    }
+    Ok(())
+}
+#[tauri::command]
+fn status(app: AppHandle) -> Value {
+    let e = state(&app).lock().unwrap();
+    json!({"frame":e.latest,"settings":e.settings,"keys":e.keys})
+}
+#[tauri::command]
+fn configure(app: AppHandle, value: Value) -> Result<(), String> {
+    settings(&value)?;
+    let mut e = state(&app).lock().unwrap();
+    if e.child.is_some() {
+        return Err("Stop camera before editing".into());
+    }
+    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir)
+        .and_then(|_| std::fs::write(dir.join("tracking.json"), value.to_string()))
+        .map_err(|e| e.to_string())?;
+    e.settings = value;
+    Ok(())
+}
+#[tauri::command]
+fn permission(kind: String) -> Result<(), String> {
+    if !matches!(kind.as_str(), "Camera" | "Accessibility" | "ListenEvent") {
+        return Err("Unknown permission".into());
+    }
+    Command::new("/usr/bin/open")
+        .arg(format!(
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_{kind}"
+        ))
+        .status()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+fn show(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+fn toggle(app: &AppHandle) {
+    let current = state(app).lock().unwrap().latest["state"].clone();
+    let action = match current.as_str() {
+        Some("active" | "arming") => "pause",
+        Some("preview") => "activate",
+        _ => "start",
+    };
+    if control(app.clone(), action.into()).is_err() {
+        show(app)
+    }
+}
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .manage(Shared::default())
+        .invoke_handler(tauri::generate_handler![
+            control, status, configure, permission
+        ])
+        .setup(|app| {
+            let config = std::fs::read(app.path().app_config_dir()?.join("tracking.json"))
+                .ok()
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .filter(|v| settings(v).is_ok())
+                .unwrap_or(json!({"camera":0,"fps":30,"mode":"absolute","shortcuts":"standard"}));
+            let alternate = config["shortcuts"] == "alternate";
+            {
+                let mut s = state(app.handle()).lock().unwrap();
+                s.settings = config;
+                s.latest = json!({"state":"off"});
+            }
+            for key in if alternate {
+                ["Command+Option+K", "Command+Option+G"]
+            } else {
+                ["Command+Shift+Escape", "Command+Shift+G"]
+            } {
+                if app
+                    .global_shortcut()
+                    .on_shortcut(key, move |a, _, event| {
+                        if event.state() == ShortcutState::Pressed {
+                            if !key.ends_with("G") {
+                                let _ = control(a.clone(), "stop".into());
+                            } else {
+                                toggle(a)
+                            }
+                        }
+                    })
+                    .is_ok()
+                {
+                    state(app.handle()).lock().unwrap().keys.push(key.into());
+                }
+            }
+            let item =
+                |id: &str, label: &str| MenuItem::with_id(app, id, label, true, None::<&str>);
+            let open = item("open", "Open Argus")?;
+            let tracking = item("toggle", "Start camera")?;
+            let end = item("stop", "Stop camera")?;
+            let quit = item("quit", "Quit Argus")?;
+            let menu = Menu::with_items(app, &[&open, &tracking, &end, &quit])?;
+            TrayIconBuilder::new()
+                .icon_templated(tauri::include_image!("icons/menu.png"))
+                .menu(&menu)
+                .on_menu_event(|a, event| match event.id.as_ref() {
+                    "open" => show(a),
+                    "toggle" => toggle(a),
+                    "stop" => {
+                        let _ = control(a.clone(), "stop".into());
+                    }
+                    "quit" => a.exit(0),
+                    _ => (),
+                })
+                .build(app)?;
+            let handle = app.handle().clone();
+            thread::spawn(move || {
+                let mut previous = Value::Null;
+                loop {
+                    let current = state(&handle).lock().unwrap().latest["state"].clone();
+                    if current != previous {
+                        let _ = tracking.set_text(match current.as_str() {
+                            Some("preview") => "Enable mouse control",
+                            Some("active" | "arming") => "Pause mouse control",
+                            Some("starting") => "Starting camera…",
+                            _ => "Start camera",
+                        });
+                        let _ = end.set_enabled(matches!(
+                            current.as_str(),
+                            Some("preview" | "active" | "arming" | "starting")
+                        ));
+                        previous = current;
+                    }
+                    thread::sleep(Duration::from_millis(250));
+                }
+            });
+            Ok(())
+        })
+        .on_window_event(|w, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = w.hide();
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("Argus startup failed")
+        .run(|app, event| match event {
+            tauri::RunEvent::ExitRequested { .. } => stop(&mut state(app).lock().unwrap()),
+            tauri::RunEvent::Reopen { .. } => show(app),
+            _ => (),
+        });
+}
+#[test]
+fn validate_config() {
+    assert!(
+        settings(&json!({"camera":1,"fps":60,"mode":"relative","shortcuts":"alternate"})).is_ok()
+    );
+    assert!(
+        settings(&json!({"camera":-1,"fps":60,"mode":"relative","shortcuts":"alternate"})).is_err()
+    );
+    assert!(settings(&json!({"camera":0,"fps":0,"mode":"invalid"})).is_err());
+}
