@@ -5,18 +5,55 @@ from time import monotonic_ns
 from .mouse import Mouse
 
 
+def safe_coordinate(value: int, extent: int) -> int:
+    """Ease into the safe margin instead of discarding the outer few pixels."""
+    span = min(64, (extent - 1) // 2)
+    if value < span:
+        return round(4 + max(0, value) * (span - 4) / span)
+    remaining = extent - 1 - value
+    if remaining < span:
+        return extent - 12 - round(max(0, remaining) * (span - 11) / span)
+    return value
+
+
 class PyAutoGUI:
     def __init__(self, api, quartz, size: tuple[int, int]) -> None:
         self.api = api
         self.q = quartz
         self.size = size
         self.held = False
+        self.feedback = None
 
     def _post(self, kind: int, point: tuple[int, int]) -> None:
         event = self.q.CGEventCreateMouseEvent(None, kind, point, self.q.kCGMouseButtonLeft)
         if event is None:
             raise RuntimeError("macOS could not create a mouse event")
         self.q.CGEventPost(self.q.kCGHIDEventTap, event)
+
+    def _click(self, action: str) -> None:
+        # Prepare both events before sending down. A click never moves the
+        # pointer, and a second click carries the macOS double-click count.
+        self.api.failSafeCheck()
+        point = tuple(self.api.position())
+        q = self.q
+        if action == "right":
+            button = q.kCGMouseButtonRight
+            kinds = q.kCGEventRightMouseDown, q.kCGEventRightMouseUp
+        else:
+            button = q.kCGMouseButtonLeft
+            kinds = q.kCGEventLeftMouseDown, q.kCGEventLeftMouseUp
+        events = [q.CGEventCreateMouseEvent(None, kind, point, button) for kind in kinds]
+        for event in events:
+            if event is None:
+                raise RuntimeError("macOS could not create a click event")
+            q.CGEventSetIntegerValueField(event, q.kCGMouseEventClickState,
+                                         2 if action == "second_click" else 1)
+        try:
+            q.CGEventPost(q.kCGHIDEventTap, events[0])
+        finally:
+            q.CGEventPost(q.kCGHIDEventTap, events[1])
+        if self.feedback:
+            self.feedback(action)
 
     def release(self) -> None:
         if self.held:
@@ -32,7 +69,7 @@ class PyAutoGUI:
             x, y = args
             width, height = self.size
             # Leave room for the arrow at the bottom/right and avoid hot corners.
-            point = (max(4, min(width - 12, x)), max(4, min(height - 12, y)))
+            point = (safe_coordinate(x, width), safe_coordinate(y, height))
             kind = self.q.kCGEventLeftMouseDragged if self.held else self.q.kCGEventMouseMoved
             self._post(kind, point)
         elif action == "down":
@@ -41,7 +78,7 @@ class PyAutoGUI:
         elif action == "up":
             self.release()
         elif action in ("left", "right", "second_click"):
-            self.api.click(button="right" if action == "right" else "left")
+            self._click(action)
         elif action == "scroll":
             dx, dy = args
             if dx:
@@ -110,6 +147,7 @@ def worker(pipe, stopped, relative: bool, handshake: bool = False,
         mouse.cursor[:] = api.position()
         if handshake:
             pipe.send("ready")
+            backend.feedback = pipe.send
         try:
             supervise(pipe, stopped, mouse,
                       lambda: q.CGEventSourceKeyState(q.kCGEventSourceStateCombinedSessionState, 53),

@@ -6,6 +6,7 @@ import cv2
 import mediapipe as mp
 import numpy as np
 
+from .motion import AbsoluteRegion
 from .tracking import Frame, Hand, Tracker
 
 
@@ -32,6 +33,18 @@ def detect(model, tracker: Tracker, image: np.ndarray, ms: int) -> Frame:
         for points, label in zip(result.hand_landmarks, result.handedness)
     ]
     return tracker.update(ms, hands)
+
+
+def draw_region(image: np.ndarray, region: AbsoluteRegion) -> None:
+    """Mark the usable fingertip area on the mirrored preview only."""
+    size = np.array(image.shape[1::-1]) - 1
+    low = np.rint(region.low * size).astype(int)
+    high = np.rint(region.high * size).astype(int)
+    for x, dx in ((low[0], 12), (high[0], -12)):
+        for y, dy in ((low[1], 12), (high[1], -12)):
+            corner = np.array([(x + dx, y), (x, y), (x, y + dy)], dtype=np.int32)
+            cv2.polylines(image, [corner], False, (32, 35, 40), 4, cv2.LINE_AA)
+            cv2.polylines(image, [corner], False, (210, 240, 118), 2, cv2.LINE_AA)
 
 
 def draw(image: np.ndarray, frame: Frame) -> None:

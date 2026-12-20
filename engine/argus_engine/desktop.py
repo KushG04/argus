@@ -42,13 +42,15 @@ def run(camera: int, fps: int, relative: bool, motion: dict | None = None, calib
     ctx = get_context("spawn")
     stop, queue = ctx.Event(), SimpleQueue()
     threading.Thread(target=commands, args=(queue, stop), daemon=True).start()
-    from .vision import capture, cv2, detect, detector, draw, now, Tracker
+    from .vision import capture, cv2, detect, detector, draw, draw_region, now, Tracker
 
     slot = deque(maxlen=1)
     tracker = Tracker()
     stream = threading.Thread(target=capture, args=(slot, stop, camera, fps, 640, 480), daemon=True)
     child = sender = failures = None
     ready = False
+    click_until = 0
+    click_labels = {"left": "Left click", "right": "Right click", "second_click": "Double click"}
     state = "calibrating" if guide else "preview"
     try:
         with detector("hand.task") as model:
@@ -83,11 +85,15 @@ def run(camera: int, fps: int, relative: bool, motion: dict | None = None, calib
                         response = sender.recv()
                     except EOFError:
                         break
-                    if response != "ready":
+                    if response == "ready":
+                        ready = True
+                        if state == "arming":
+                            state = "active"
+                    elif response in click_labels:
+                        click_until = now() + 600
+                        click_label = click_labels[response]
+                    else:
                         break
-                    ready = True
-                    if state == "arming":
-                        state = "active"
                 if now() - last > 8000:
                     send("error", error="No frames. Check Camera access and device number, then retry.")
                     return
@@ -123,7 +129,12 @@ def run(camera: int, fps: int, relative: bool, motion: dict | None = None, calib
                     count, start = 0, stamp
                 if stamp - shown >= 83:
                     shown = stamp
+                    if not guide and not relative:
+                        draw_region(image, preview.region)
                     draw(image, frame)
+                    if state == "active" and stamp < click_until:
+                        cv2.rectangle(image, (10, 48), (185, 84), (24, 32, 44), -1)
+                        cv2.putText(image, click_label, (20, 73), 0, .65, (210, 240, 118), 2)
                     if guide and len(guide.values) in (1, 2):
                         height, width = image.shape[:2]
                         low, high = (0, .38) if len(guide.values) == 1 else (.62, 1)

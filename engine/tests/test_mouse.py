@@ -244,11 +244,115 @@ def test_minute_of_corner_sweeps(relative):
 def test_click_dispatches_only_on_release(name):
     from unittest.mock import Mock as Backend
     from argus_engine.platform_mac import PyAutoGUI
-    api = Backend()
-    mouse = Mouse(PyAutoGUI(api, Backend(), (800, 600)), (800, 600))
+    from unittest.mock import call
+    api, q = Backend(), Backend()
+    api.position.return_value = (401, 177)
+    mouse = Mouse(PyAutoGUI(api, q, (800, 600)), (800, 600))
     mouse.active = True
     for t in range(0, 480, 80):
         mouse.step(sample(t, "point" if t < 240 else name))
-    api.click.assert_not_called()
+    q.CGEventSetIntegerValueField.assert_not_called()
+    q.reset_mock()
+    q.CGEventCreateMouseEvent.side_effect = ["down", "up"]
     mouse.step(sample(480))
-    api.click.assert_called_once_with(button=name)
+    button = q.kCGMouseButtonRight if name == "right" else q.kCGMouseButtonLeft
+    down, up = ((q.kCGEventRightMouseDown, q.kCGEventRightMouseUp) if name == "right"
+                else (q.kCGEventLeftMouseDown, q.kCGEventLeftMouseUp))
+    assert q.CGEventCreateMouseEvent.call_args_list == [
+        call(None, kind, (401, 177), button) for kind in (down, up)]
+    assert q.CGEventPost.call_args_list == [call(q.kCGHIDEventTap, event) for event in ("down", "up")]
+
+
+def calibrated_sequence(steps):
+    mouse = Mouse(Mock(), (1512, 982), pinch=.23, release=.60, kind="one-euro")
+    mouse.active = True
+    for i, state in enumerate(["point"] * 6 + steps):
+        frame = sample(i * 33)
+        p = frame.hands[0].points
+        if state == "bent":
+            # The fingertip curls just below its middle joint during contact.
+            p[6, 1], p[8, 1] = .56, .58
+            p[4] = p[8]
+        elif state == "depth":
+            p[4] = p[8]
+            p[4, 2] = .054
+        elif state == "opening":
+            p[6, 1], p[8, 1] = .56, .53
+            p[4] = [.33, .53, 0]
+        elif state == "released":
+            p[4] = [.4, .3, 0]
+        elif state == "fist":
+            p[4, 1], p[8, 1] = .76, .76
+            p[4, 0] = .5
+        else:
+            frame = sample(i * 33, state)
+        mouse.step(frame)
+    return [a[0] for a in mouse.out.actions if a[0] != "move"]
+
+
+@pytest.mark.parametrize("steps,expected", [
+    (["bent"]*5 + ["point"], ["left"]),
+    (["depth"]*4 + ["point"], ["left"]),
+    (["left"]*4 + ["opening", "point"], ["left"]),
+    (["left"]*4 + ["released"]*18, ["left"]),
+    (["right"]*5 + ["scroll", "point"], ["right"]),
+    (["fist"]*5 + ["point"], []),
+    (["left"]*4 + ["lost", "point"], []),
+    (["near"]*5 + ["point"], []),
+    (["left"]*4 + ["opening"]*8 + ["point"], []),
+])
+def test_pinch_transitions(steps, expected):
+    assert calibrated_sequence(steps) == expected
+
+
+def test_pinch_approach_holds_target():
+    mouse = Mouse(Mock(), (1512, 982), kind="one-euro")
+    mouse.active = True
+    for t in range(0, 200, 33):
+        mouse.step(sample(t))
+    original = mouse.out.actions[-1]
+    mouse.step(sample(231, "near", x=.47, y=.34))
+    for t in range(264, 397, 33):
+        mouse.step(sample(t, "left", x=.45, y=.38))
+    mouse.step(sample(429))
+    assert mouse.out.actions[-2:] == [original, ("left",)]
+
+
+def test_native_second_click_and_feedback():
+    from unittest.mock import Mock as Backend, call
+    from argus_engine.platform_mac import PyAutoGUI
+    q, api = Backend(), Backend()
+    api.position.return_value = (51, 32)
+    q.CGEventCreateMouseEvent.side_effect = ["down", "up"]
+    controller = PyAutoGUI(api, q, (800, 600))
+    controller.feedback = Backend()
+    controller.emit("second_click")
+    api.failSafeCheck.assert_called_once()
+    assert q.CGEventSetIntegerValueField.call_args_list == [
+        call(event, q.kCGMouseEventClickState, 2) for event in ("down", "up")]
+    controller.feedback.assert_called_once_with("second_click")
+
+
+def test_click_failure_still_posts_up_without_success_feedback():
+    from unittest.mock import Mock as Backend, call
+    from argus_engine.platform_mac import PyAutoGUI
+    q, api = Backend(), Backend()
+    api.position.return_value = (51, 32)
+    q.CGEventCreateMouseEvent.side_effect = ["down", "up"]
+    q.CGEventPost.side_effect = [RuntimeError("failed"), None]
+    controller = PyAutoGUI(api, q, (800, 600))
+    controller.feedback = Backend()
+    with pytest.raises(RuntimeError):
+        controller.emit("left")
+    assert q.CGEventPost.call_args_list == [call(q.kCGHIDEventTap, e) for e in ("down", "up")]
+    controller.feedback.assert_not_called()
+
+
+@pytest.mark.parametrize("extent", [982, 1512])
+def test_margin_keeps_small_reversals_responsive(extent):
+    from argus_engine.platform_mac import safe_coordinate
+    values = [safe_coordinate(i, extent) for i in range(extent)]
+    assert values[0] == 4 and values[-1] == extent - 12
+    assert values[1] > values[0] and values[-2] < values[-1]
+    assert set(np.diff(values)) == {0, 1}
+    assert values[64:-64] == list(range(64, extent - 64))

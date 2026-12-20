@@ -9,6 +9,18 @@ from .motion import FILTERS, Filter
 from .tracking import replay
 
 
+def phase_lag(fps: int) -> float:
+    """Milliseconds of phase lag for a noisy one-hertz horizontal sweep."""
+    t = np.arange(4 * fps) / fps
+    target = .5 + .22 * np.sin(2 * np.pi * t)
+    samples = target + np.random.default_rng(42).normal(0, .003, len(t))
+    filt = Filter("one-euro", .4, 5)
+    x = np.array([filt.update(np.array([p, .5]), round(ts * 1000))[0]
+                  for ts, p in zip(t, samples)])
+    phase = np.angle(1j * np.sum((x - .5) * np.exp(-2j * np.pi * t)))
+    return -phase * 1000 / (2 * np.pi)
+
+
 def benchmark(path: Path | None = None) -> None:
     if path:
         with path.open() as stream:
@@ -48,6 +60,9 @@ def benchmark(path: Path | None = None) -> None:
             print(f" jitter={jitter:.5f} rmse={rmse:.5f} t90={delay}ms"
                   f" overshoot={max(0, x.max()-.75):.5f} acquired={times[90+acquired[0]]-times[90]}ms", end="")
         print()
+    if not path:
+        for fps in (15, 30, 60):
+            print(f"One Euro {fps} FPS sweep lag: {phase_lag(fps):.1f} ms")
 
 
 if __name__ == "__main__":

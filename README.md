@@ -86,10 +86,14 @@ The optional integration test repeats one reference image ten times. It checks m
 1. With the camera stopped, open Settings. Choose a camera, cursor mode and one of three local motion profiles. Camera, FPS, mode and shortcut set are shared. Each profile keeps its own control hand, region, pinch distances, sensitivity and filter.
 2. Choose Calibrate profile. Use one hand, first resting near the center, then pointing inside each highlighted corner at a comfortable reach. Touch thumb to index, then separate them. Hold each step steady for 750 ms. Save to replace the selected profile's calibration. Cancel discards samples. The mouse worker is disabled throughout.
 3. Start camera in preview. The ring represents a simulated cursor across the panel. Test pinch, drag and scroll and watch the last simulated action. Check the emergency shortcut before enabling control. Preview uses a virtual display and relative mode starts at its center.
-4. To tune motion, stop the camera and return to Settings. Larger EMA weights follow new measurements more closely. Higher One Euro speed response reduces smoothing during fast motion. Absolute mode at 1.5× spans the calibrated region. Lower values restrict reach. Relative mode uses displacement instead of region bounds.
+4. To tune motion, stop the camera and return to Settings. Larger EMA weights follow new measurements more closely. Higher One Euro speed response reduces smoothing during fast motion. Absolute mode at 1.5× keeps the center of the calibrated region and reaches the edges earlier, especially at the bottom. Aim your index fingertip within the four mint corner guides on the mirrored camera view. Moving beyond the guides holds the cursor at the edge until your finger returns. Lower values restrict reach. Relative mode uses displacement instead of region bounds.
 
 The dashboard shows capture-to-detection time and its rolling 95th percentile over up to 90 frames. See [filter measurements](docs/benchmarks.md) for offline comparisons.
 
 ### Cursor edges and emergency stop
 
 Argus leaves a small margin on the primary display (4 points at the top and left, 12 at the bottom and right). This keeps gesture movement away from PyAutoGUI's corner stops. Exact edge targets may require the trackpad. The manual corner fail-safe remains enabled. If triggered, move the pointer away from the corner with the trackpad before restarting. Escape and the configured emergency shortcut remain available.
+
+### Testing a click
+
+Stop and restart the camera after Python updates. In preview, point at a target, touch thumb to index for about 0.2 seconds, then return to pointing. Look for the simulated left click. With mouse control enabled, try a harmless button. The camera view briefly shows “Left click” when the worker posts both mouse events. This confirms dispatch only. Check that the intended button responds. A long moving pinch starts a drag. For a right click, bring the middle fingertip out from the palm to meet the thumb.
