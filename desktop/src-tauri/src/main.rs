@@ -1,3 +1,5 @@
+mod permissions;
+mod profiles;
 use serde_json::{json, Value};
 use std::{
     io::{BufRead, BufReader, Write},
@@ -20,12 +22,14 @@ struct Engine {
     serial: u64,
     settings: Value,
     keys: Vec<String>,
+    permissions: permissions::Permissions,
 }
 type Shared = Mutex<Engine>;
 fn state(app: &AppHandle) -> &Shared {
     app.state::<Shared>().inner()
 }
 fn stop(e: &mut Engine) {
+    e.permissions.clear_notice();
     e.serial += 1;
     e.latest = json!({"state":"off"});
     if let Some(mut child) = e.child.take() {
@@ -62,7 +66,7 @@ fn control(app: AppHandle, action: String) -> Result<(), String> {
     let mut e = state(&app).lock().unwrap();
     match action.as_str() {
         "stop" => stop(&mut e),
-        "start" if e.child.is_none() => {
+        "start" | "calibrate" if e.child.is_none() => {
             let (camera, fps, mode) = settings(&e.settings)?;
             let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine");
             if !root.join("hand.task").exists() {
@@ -77,6 +81,8 @@ fn control(app: AppHandle, action: String) -> Result<(), String> {
                     &camera.to_string(),
                     &fps.to_string(),
                     mode,
+                    &profiles::validate(&e.settings)?.to_string(),
+                    &action,
                 ])
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
@@ -96,7 +102,7 @@ fn control(app: AppHandle, action: String) -> Result<(), String> {
                     if msg["version"] != 1
                         || !matches!(
                             msg["state"].as_str(),
-                            Some("preview" | "active" | "arming" | "error")
+                            Some("calibrating" | "preview" | "active" | "arming" | "error")
                         )
                     {
                         continue;
@@ -130,6 +136,22 @@ fn control(app: AppHandle, action: String) -> Result<(), String> {
             if action == "activate" && (e.latest["state"] != "preview" || e.keys.len() != 2) {
                 return Err("Preview and emergency shortcut must be available".into());
             }
+            if action == "activate" {
+                let session = e.serial;
+                drop(e);
+                let mut checked = permissions::Permissions::default();
+                let allowed = checked.activate();
+                e = state(&app).lock().unwrap();
+                if e.serial != session || e.latest["state"] != "preview" {
+                    return Err("Preview changed. Enable control again.".into());
+                }
+                e.permissions = checked;
+                if !allowed {
+                    drop(e);
+                    show(&app);
+                    return Ok(());
+                }
+            }
             let input = e
                 .child
                 .as_mut()
@@ -143,12 +165,14 @@ fn control(app: AppHandle, action: String) -> Result<(), String> {
 }
 #[tauri::command]
 fn status(app: AppHandle) -> Value {
-    let e = state(&app).lock().unwrap();
-    json!({"frame":e.latest,"settings":e.settings,"keys":e.keys})
+    let mut e = state(&app).lock().unwrap();
+    let access = e.permissions.status();
+    json!({"permissions":access,"frame":e.latest,"settings":e.settings,"keys":e.keys})
 }
 #[tauri::command]
 fn configure(app: AppHandle, value: Value) -> Result<(), String> {
     settings(&value)?;
+    profiles::validate(&value)?;
     let mut e = state(&app).lock().unwrap();
     if e.child.is_some() {
         return Err("Stop camera before editing".into());
@@ -196,14 +220,19 @@ fn main() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(Shared::default())
         .invoke_handler(tauri::generate_handler![
-            control, status, configure, permission
+            control, status, configure, permission,
         ])
         .setup(|app| {
             let config = std::fs::read(app.path().app_config_dir()?.join("tracking.json"))
                 .ok()
                 .and_then(|b| serde_json::from_slice(&b).ok())
-                .filter(|v| settings(v).is_ok())
-                .unwrap_or(json!({"camera":0,"fps":30,"mode":"absolute","shortcuts":"standard"}));
+                .map(profiles::migrate)
+                .filter(|v| settings(v).is_ok() && profiles::validate(v).is_ok())
+                .unwrap_or_else(|| {
+                    profiles::migrate(
+                        json!({"camera":0,"fps":30,"mode":"absolute","shortcuts":"standard"}),
+                    )
+                });
             let alternate = config["shortcuts"] == "alternate";
             {
                 let mut s = state(app.handle()).lock().unwrap();
@@ -261,11 +290,12 @@ fn main() {
                             Some("preview") => "Enable mouse control",
                             Some("active" | "arming") => "Pause mouse control",
                             Some("starting") => "Starting camera…",
+                            Some("calibrating") => "Show calibration",
                             _ => "Start camera",
                         });
                         let _ = end.set_enabled(matches!(
                             current.as_str(),
-                            Some("preview" | "active" | "arming" | "starting")
+                            Some("calibrating" | "preview" | "active" | "arming" | "starting")
                         ));
                         previous = current;
                     }

@@ -6,27 +6,35 @@ from .mouse import Mouse
 
 
 class PyAutoGUI:
-    def __init__(self, api) -> None:
+    def __init__(self, api, quartz, size: tuple[int, int]) -> None:
         self.api = api
+        self.q = quartz
+        self.size = size
         self.held = False
+
+    def _post(self, kind: int, point: tuple[int, int]) -> None:
+        event = self.q.CGEventCreateMouseEvent(None, kind, point, self.q.kCGMouseButtonLeft)
+        if event is None:
+            raise RuntimeError("macOS could not create a mouse event")
+        self.q.CGEventPost(self.q.kCGHIDEventTap, event)
 
     def release(self) -> None:
         if self.held:
-            # A failsafe corner must not block the compensating button-up.
-            saved = self.api.FAILSAFE
-            try:
-                self.api.FAILSAFE = False
-                self.api.mouseUp()
-                self.held = False
-            finally:
-                self.api.FAILSAFE = saved
+            # A manual corner stop must still allow the compensating button-up.
+            self._post(self.q.kCGEventLeftMouseUp, tuple(self.api.position()))
+            self.held = False
 
     def emit(self, action: str, *args: int) -> None:
         if action == "move":
-            if self.held:
-                self.api.dragTo(*args, mouseDownUp=False)
-            else:
-                self.api.moveTo(*args)
+            # Check the physical pointer before posting, including during a drag.
+            # Direct Quartz movement avoids PyAutoGUI's per-event catch-up sleep.
+            self.api.failSafeCheck()
+            x, y = args
+            width, height = self.size
+            # Leave room for the arrow at the bottom/right and avoid hot corners.
+            point = (max(4, min(width - 12, x)), max(4, min(height - 12, y)))
+            kind = self.q.kCGEventLeftMouseDragged if self.held else self.q.kCGEventMouseMoved
+            self._post(kind, point)
         elif action == "down":
             self.held = True
             self.api.mouseDown()
@@ -69,17 +77,36 @@ def supervise(pipe, stopped, mouse: Mouse, escape, clock) -> None:
         mouse.stop()
 
 
-def worker(pipe, stopped, relative: bool, handshake: bool = False) -> None:
+def check_access(accessibility: bool, monitoring: bool) -> None:
+    missing = [name for name, allowed in (("Accessibility", accessibility),
+                                         ("Input Monitoring", monitoring)) if not allowed]
+    if missing:
+        raise PermissionError("The mouse worker lacks " + " and ".join(missing)
+                              + ". Quit Argus and reopen the current app after updating access.")
+
+
+def background_worker() -> None:
+    """Keep the spawned controller out of the Dock and app switcher."""
+    from AppKit import NSApplication, NSApplicationActivationPolicyProhibited
+
+    NSApplication.sharedApplication().setActivationPolicy_(NSApplicationActivationPolicyProhibited)
+
+
+def worker(pipe, stopped, relative: bool, handshake: bool = False,
+           motion: dict | None = None, errors=None) -> None:
     try:
+        background_worker()
         import Quartz as q
         import pyautogui as api
         ax = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
         ax.AXIsProcessTrusted.restype = ctypes.c_bool
-        if not ax.AXIsProcessTrusted() or not q.CGPreflightListenEventAccess():
-            raise SystemExit("Mouse mode requires Accessibility and Input Monitoring")
+        check_access(ax.AXIsProcessTrusted(), q.CGPreflightListenEventAccess())
         api.PAUSE = 0
-        backend = PyAutoGUI(api)
-        mouse = Mouse(backend, api.size(), relative)
+        size = api.size()
+        if min(size) < 32:
+            raise RuntimeError("No usable primary display")
+        backend = PyAutoGUI(api, q, size)
+        mouse = Mouse(backend, size, relative, **(motion or {}))
         mouse.cursor[:] = api.position()
         if handshake:
             pipe.send("ready")
@@ -87,8 +114,18 @@ def worker(pipe, stopped, relative: bool, handshake: bool = False) -> None:
             supervise(pipe, stopped, mouse,
                       lambda: q.CGEventSourceKeyState(q.kCGEventSourceStateCombinedSessionState, 53),
                       lambda: monotonic_ns() // 1_000_000)
+        except api.FailSafeException:
+            raise RuntimeError(
+                "Corner safety stop. Move the pointer away from the corner before restarting."
+            ) from None
         finally:
             backend.release()
+    except Exception as exc:
+        if errors is None:
+            raise
+        errors.send(f"{type(exc).__name__}: {str(exc)[:300]}")
     finally:
         stopped.set()
+        if errors is not None:
+            errors.close()
         pipe.close()

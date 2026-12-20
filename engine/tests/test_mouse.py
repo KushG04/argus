@@ -91,15 +91,164 @@ def test_supervisor(reason):
     assert [a[0] for a in out.actions][-3:] == ["down", "move", "up"]
 
 
-def test_failsafe_release():
+@pytest.mark.parametrize("drag", [False, True])
+@pytest.mark.parametrize(("target", "expected"), [
+    ((0, 0), (4, 4)), ((1511, 0), (1500, 4)),
+    ((0, 981), (4, 970)), ((1511, 981), (1500, 970)),
+    ((756, 491), (756, 491)), ((-12, 1400), (4, 970)),
+])
+def test_safe_quartz_movement(target, expected, drag):
     from unittest.mock import Mock as Backend
     from argus_engine.platform_mac import PyAutoGUI
-    api = Backend(FAILSAFE=True)
-    controller = PyAutoGUI(api)
-    controller.emit("down")
-    controller.emit("move", 4, 5)
-    controller.release()
-    controller.release()
-    api.mouseUp.assert_called_once()
-    api.dragTo.assert_called_once_with(4, 5, mouseDownUp=False)
+    api, q = Backend(FAILSAFE=True), Backend()
+    controller = PyAutoGUI(api, q, (1512, 982))
+    if drag:
+        controller.emit("down")
+    controller.emit("move", *target)
+    api.failSafeCheck.assert_called_once()
+    kind = q.kCGEventLeftMouseDragged if drag else q.kCGEventMouseMoved
+    q.CGEventCreateMouseEvent.assert_called_once_with(None, kind, expected, q.kCGMouseButtonLeft)
+    q.CGEventPost.assert_called_once_with(q.kCGHIDEventTap, q.CGEventCreateMouseEvent.return_value)
     assert api.FAILSAFE
+
+
+def test_manual_corner_stop_releases_drag():
+    from unittest.mock import Mock as Backend
+    from argus_engine.platform_mac import PyAutoGUI
+    api, q = Backend(FAILSAFE=True), Backend()
+    api.position.return_value = (0, 0)
+    api.failSafeCheck.side_effect = RuntimeError("corner")
+    controller = PyAutoGUI(api, q, (1512, 982))
+    controller.emit("down")
+    with pytest.raises(RuntimeError, match="corner"):
+        controller.emit("move", 250, 300)
+    q.CGEventPost.assert_not_called()
+    controller.release()
+    controller.release()
+    q.CGEventCreateMouseEvent.assert_called_once_with(None, q.kCGEventLeftMouseUp, (0, 0),
+                                                    q.kCGMouseButtonLeft)
+    q.CGEventPost.assert_called_once()
+    assert api.FAILSAFE
+
+
+@pytest.mark.parametrize("relative", [False, True])
+@pytest.mark.parametrize("rest", ["thumb_on_middle", "relaxed_middle", "relaxed_ring"])
+def test_relaxed_pointing_moves_without_pinch(relative, rest):
+    out = Mock()
+    mouse = Mouse(out, (1001, 801), relative, kind="one-euro")
+    mouse.active = True
+    for i in range(18):
+        frame = sample(i * 33, x=.4 + i * .012)
+        p = frame.hands[0].points
+        if rest == "thumb_on_middle":
+            p[4] = p[12]
+        else:
+            p[12 if rest == "relaxed_middle" else 16, 1] = .65
+        mouse.step(frame)
+    assert len(out.actions) >= 12
+    assert all(a[0] == "move" for a in out.actions)
+    assert out.actions[-1][1] - out.actions[0][1] > 120
+
+
+def test_fist_and_palm_do_not_move():
+    out = Mock()
+    mouse = Mouse(out, (1001, 801))
+    mouse.active = True
+    for i in range(18):
+        frame = sample(i * 33)
+        p = frame.hands[0].points
+        p[[8, 12, 16, 20], 1] = .7 if i < 9 else .3
+        mouse.step(frame)
+    assert not out.actions
+
+
+def test_resting_thumb_release_cannot_right_click():
+    mouse = Mouse(Mock(), (1001, 801))
+    mouse.active = True
+    for i in range(16):
+        frame = sample(i * 33)
+        p = frame.hands[0].points
+        p[10, 1], p[12, 1] = .58, .62
+        if 7 <= i <= 12:
+            p[4] = p[12]
+        mouse.step(frame)
+    assert [a[0] for a in mouse.out.actions] == ["move"] * 11
+
+
+@pytest.mark.parametrize(("ax", "monitor", "reason"), [
+    (False, True, "Accessibility"),
+    (True, False, "Input Monitoring"),
+    (False, False, "Accessibility and Input Monitoring"),
+    (True, True, "RuntimeError: Display unavailable"),
+])
+def test_worker_reports_actual_failure(monkeypatch, ax, monitor, reason):
+    import sys
+    from threading import Event
+    from unittest.mock import Mock as Stub
+    from argus_engine import platform_mac
+
+    appkit = Stub()
+    monkeypatch.setitem(sys.modules, "AppKit", appkit)
+    framework = Stub()
+    framework.AXIsProcessTrusted.return_value = ax
+    quartz = Stub()
+    quartz.CGPreflightListenEventAccess.return_value = monitor
+    api = Stub()
+    api.size.side_effect = RuntimeError("Display unavailable")
+    monkeypatch.setitem(sys.modules, "Quartz", quartz)
+    monkeypatch.setitem(sys.modules, "pyautogui", api)
+    monkeypatch.setattr(platform_mac.ctypes, "CDLL", lambda _: framework)
+    pipe, report, stop = Stub(), Stub(), Event()
+    platform_mac.worker(pipe, stop, False, handshake=True, errors=report)
+    appkit.NSApplication.sharedApplication.return_value.setActivationPolicy_.assert_called_once_with(
+        appkit.NSApplicationActivationPolicyProhibited)
+    report.send.assert_called_once()
+    assert reason in report.send.call_args.args[0]
+    pipe.send.assert_not_called()
+    assert stop.is_set()
+
+
+@pytest.mark.parametrize("relative", [False, True])
+def test_minute_of_corner_sweeps(relative):
+    """Drive the full gesture path on a virtual 1512×982 display at 30 FPS."""
+    from types import SimpleNamespace
+    from argus_engine.platform_mac import PyAutoGUI
+
+    positions = []
+
+    def guard():
+        if positions:
+            x, y = positions[-1]
+            assert x not in (0, 1511) or y not in (0, 981)
+
+    api = SimpleNamespace(failSafeCheck=guard)
+    quartz = SimpleNamespace(
+        kCGEventMouseMoved=5, kCGMouseButtonLeft=0, kCGHIDEventTap=0,
+        CGEventCreateMouseEvent=lambda source, kind, xy, button: xy,
+        CGEventPost=lambda tap, xy: positions.append(xy),
+    )
+    mouse = Mouse(PyAutoGUI(api, quartz, (1512, 982)), (1512, 982),
+                  relative, kind="one-euro", sensitivity=3)
+    mouse.active = True
+    for i in range(1801):
+        # Translate a pointing hand, preserving its finger geometry.
+        frame = sample(i * 1000 // 30)
+        frame.hands[0].points[:, :2] += [.36 * np.sin(i / 20), .2 + .36 * np.cos(i / 20)]
+        mouse.step(frame)
+    guard()
+    assert len(positions) > 1750
+    assert {(4, 4), (1500, 4), (4, 970), (1500, 970)} <= set(positions)
+
+
+@pytest.mark.parametrize("name", ["left", "right"])
+def test_click_dispatches_only_on_release(name):
+    from unittest.mock import Mock as Backend
+    from argus_engine.platform_mac import PyAutoGUI
+    api = Backend()
+    mouse = Mouse(PyAutoGUI(api, Backend(), (800, 600)), (800, 600))
+    mouse.active = True
+    for t in range(0, 480, 80):
+        mouse.step(sample(t, "point" if t < 240 else name))
+    api.click.assert_not_called()
+    mouse.step(sample(480))
+    api.click.assert_called_once_with(button=name)

@@ -19,6 +19,7 @@
   },
   "bundle": {
     "active": true,
+    "macOS": { "signingIdentity": "-", "entitlements": "Entitlements.plist" },
     "targets": ["app"],
     "icon": ["icons/icon.png", "icons/icon.icns"]
   }

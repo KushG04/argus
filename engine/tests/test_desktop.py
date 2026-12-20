@@ -20,7 +20,8 @@ def test_commands(monkeypatch, end):
     assert queue.empty()
 
 
-def test_preview(monkeypatch):
+@pytest.mark.parametrize("calibrate", [False, True])
+def test_preview(monkeypatch, calibrate):
     path = os.getenv("ARGUS_TEST_IMAGE")
     if not path:
         pytest.skip("Requires MediaPipe test image")
@@ -35,6 +36,8 @@ def test_preview(monkeypatch):
         slot.append((vision.now(), image))
 
     def listen(queue, stop):
+        if calibrate:
+            queue.put("activate")
         done.wait(4)
         stop.set()
 
@@ -45,8 +48,14 @@ def test_preview(monkeypatch):
     monkeypatch.setattr(vision, "capture", source)
     monkeypatch.setattr(desktop, "commands", listen)
     monkeypatch.setattr(desktop, "send", receive)
-    desktop.run(0, 30, False)
+    # Never allow this integration test to spawn an OS controller.
+    monkeypatch.setattr(desktop, "worker", lambda *_: pytest.fail("Unexpected input worker"))
+    desktop.run(0, 30, False, {"kind": "one-euro", "neutral": [.5, .5]}, calibrate)
     state, data = frames[0]
-    assert state == "preview"
+    assert state == ("calibrating" if calibrate else "preview")
+    if calibrate:
+        assert data["guide"]["step"] == 0
+    else:
+        assert data["cursor"] is None
     assert len(data["hands"]) == 2
     assert base64.b64decode(data["image"]).startswith(b"\xff\xd8")
