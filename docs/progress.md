@@ -1,5 +1,9 @@
 # Roadmap
 
+**Current status** — Phase 4 is in live testing. The desktop app, gesture controls, calibration and 30 FPS preview are implemented. Live feedback confirms ordinary clicks and smoother scrolling. Dock icons still fail to open with a pinch. See [Dock troubleshooting](troubleshooting.md#dock-clicks) for the next check. Phase 5 has not started.
+
+Unchecked phases include implemented features awaiting validation. The verification log records results at each milestone, including earlier limitations.
+
 - [x] 0 Architecture and Python workspace
 - [x] 1 Capture, tracking and replay
 - [ ] 2 Mouse rules, mock and live safety verification
