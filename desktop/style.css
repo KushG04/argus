@@ -2,6 +2,7 @@
   box-sizing: border-box;
 }
 body {
+  margin: 0;
   background: #0b1018;
   color: #eff4fa;
   font:
@@ -33,6 +34,14 @@ footer,
 .line,
 label {
   justify-content: space-between;
+}
+main.tracking {
+  min-height: calc(100vh - 76px);
+  display: flex;
+  flex-direction: column;
+}
+.tracking > .grid {
+  flex: 1;
 }
 header {
   padding: 0 4%;
@@ -146,6 +155,7 @@ article {
 }
 .feed {
   position: relative;
+  overflow: hidden;
   min-height: 340px;
   align-items: center;
   justify-content: center;
@@ -183,8 +193,12 @@ article {
   position: absolute;
   width: 100%;
   height: 100%;
-  object-fit: contain;
+  inset: 0;
+  object-fit: cover;
   background: #060b11;
+}
+.video.calibration {
+  object-fit: contain;
 }
 footer {
   padding: 21px 5%;

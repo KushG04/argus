@@ -9,6 +9,7 @@ use std::{
     time::Duration,
 };
 use tauri::{
+    ipc::Channel,
     menu::{Menu, MenuItem},
     tray::TrayIconBuilder,
     AppHandle, Manager,
@@ -17,6 +18,9 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 #[derive(Default)]
 struct Engine {
+    frames: Option<Channel<()>>,
+    notified: bool,
+    background: bool,
     child: Option<Child>,
     latest: Value,
     serial: u64,
@@ -24,6 +28,36 @@ struct Engine {
     keys: Vec<String>,
     permissions: permissions::Permissions,
 }
+impl Engine {
+    // Limit the number of outstanding frame notifications to one. The next
+    // snapshot reads the newest frame regardless of how long rendering took.
+    fn replace_frame(&mut self, frame: Value) -> Option<Channel<()>> {
+        self.latest = frame;
+        if self.notified || self.background {
+            return None;
+        }
+        let channel = self.frames.clone()?;
+        self.notified = true;
+        Some(channel)
+    }
+
+    fn set_background(&mut self, background: bool) {
+        if self.background == background {
+            return;
+        }
+        self.background = background;
+        self.notified = false;
+        if let Some(input) = self.child.as_mut().and_then(|p| p.stdin.as_mut()) {
+            let command = if background {
+                "background"
+            } else {
+                "foreground"
+            };
+            let _ = writeln!(input, "1 {command}");
+        }
+    }
+}
+
 type Shared = Mutex<Engine>;
 fn state(app: &AppHandle) -> &Shared {
     app.state::<Shared>().inner()
@@ -63,10 +97,21 @@ fn settings(value: &Value) -> Result<(u64, u64, &str), String> {
 }
 #[tauri::command]
 fn control(app: AppHandle, action: String) -> Result<(), String> {
+    dispatch(app, action, None)
+}
+
+fn dispatch(app: AppHandle, action: String, session: Option<u64>) -> Result<(), String> {
     let mut e = state(&app).lock().unwrap();
+    if session.is_some_and(|id| id != e.serial) {
+        return Ok(());
+    }
     match action.as_str() {
         "stop" => stop(&mut e),
-        "start" | "calibrate" if e.child.is_none() => {
+        "start" | "start_control" | "calibrate" if e.child.is_none() => {
+            let mut enable = action == "start_control";
+            if enable && e.keys.len() != 2 {
+                return Err("Emergency shortcut unavailable".into());
+            }
             let (camera, fps, mode) = settings(&e.settings)?;
             let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine");
             if !root.join("hand.task").exists() {
@@ -82,7 +127,8 @@ fn control(app: AppHandle, action: String) -> Result<(), String> {
                     &fps.to_string(),
                     mode,
                     &profiles::validate(&e.settings)?.to_string(),
-                    &action,
+                    if enable { "start" } else { &action },
+                    if e.background { "2" } else { "30" },
                 ])
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
@@ -111,7 +157,22 @@ fn control(app: AppHandle, action: String) -> Result<(), String> {
                     if s.serial != id {
                         return;
                     }
-                    s.latest = msg;
+                    // Consume the shortcut request on the first frame only.
+                    // Never carry it across a stop, error or camera restart.
+                    let activate = std::mem::take(&mut enable) && msg["state"] == "preview";
+                    let channel = s.replace_frame(msg);
+                    drop(s);
+                    if let Some(channel) = channel {
+                        let _ = channel.send(());
+                    }
+                    if activate {
+                        let app = handle.clone();
+                        let _ = handle.run_on_main_thread(move || {
+                            if dispatch(app.clone(), "activate".into(), Some(id)).is_err() {
+                                show(&app);
+                            }
+                        });
+                    }
                 }
                 let mut s = state(&handle).lock().unwrap();
                 if s.serial == id {
@@ -164,8 +225,16 @@ fn control(app: AppHandle, action: String) -> Result<(), String> {
     Ok(())
 }
 #[tauri::command]
+fn watch_frames(app: AppHandle, frames: Channel<()>) {
+    let mut e = state(&app).lock().unwrap();
+    e.frames = Some(frames);
+    e.notified = false;
+}
+
+#[tauri::command]
 fn status(app: AppHandle) -> Value {
     let mut e = state(&app).lock().unwrap();
+    e.notified = false;
     let access = e.permissions.status();
     json!({"permissions":access,"frame":e.latest,"settings":e.settings,"keys":e.keys})
 }
@@ -198,21 +267,37 @@ fn permission(kind: String) -> Result<(), String> {
     Ok(())
 }
 fn show(app: &AppHandle) {
+    state(app).lock().unwrap().set_background(false);
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
     }
 }
-fn toggle(app: &AppHandle) {
-    let current = state(app).lock().unwrap().latest["state"].clone();
-    let action = match current.as_str() {
-        Some("active" | "arming") => "pause",
-        Some("preview") => "activate",
-        _ => "start",
+fn toggle_action(current: &str, shortcut: bool) -> Option<&'static str> {
+    match current {
+        "active" | "arming" => Some("pause"),
+        "preview" => Some("activate"),
+        "off" | "error" => Some(if shortcut { "start_control" } else { "start" }),
+        "starting" if shortcut => Some("stop"),
+        _ => None,
+    }
+}
+
+fn toggle(app: &AppHandle, shortcut: bool) {
+    let (action, session) = {
+        let e = state(app).lock().unwrap();
+        (
+            toggle_action(e.latest["state"].as_str().unwrap_or(""), shortcut),
+            e.serial,
+        )
     };
-    if control(app.clone(), action.into()).is_err() {
-        show(app)
+    if let Some(action) = action {
+        if dispatch(app.clone(), action.into(), Some(session)).is_err() {
+            show(app);
+        }
+    } else {
+        show(app);
     }
 }
 fn main() {
@@ -220,7 +305,11 @@ fn main() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(Shared::default())
         .invoke_handler(tauri::generate_handler![
-            control, status, configure, permission,
+            watch_frames,
+            control,
+            status,
+            configure,
+            permission,
         ])
         .setup(|app| {
             let config = std::fs::read(app.path().app_config_dir()?.join("tracking.json"))
@@ -251,7 +340,7 @@ fn main() {
                             if !key.ends_with("G") {
                                 let _ = control(a.clone(), "stop".into());
                             } else {
-                                toggle(a)
+                                toggle(a, true)
                             }
                         }
                     })
@@ -272,7 +361,7 @@ fn main() {
                 .menu(&menu)
                 .on_menu_event(|a, event| match event.id.as_ref() {
                     "open" => show(a),
-                    "toggle" => toggle(a),
+                    "toggle" => toggle(a, false),
                     "stop" => {
                         let _ = control(a.clone(), "stop".into());
                     }
@@ -307,6 +396,7 @@ fn main() {
         .on_window_event(|w, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
+                state(w.app_handle()).lock().unwrap().set_background(true);
                 let _ = w.hide();
             }
         })
@@ -327,4 +417,30 @@ fn validate_config() {
         settings(&json!({"camera":-1,"fps":60,"mode":"relative","shortcuts":"alternate"})).is_err()
     );
     assert!(settings(&json!({"camera":0,"fps":0,"mode":"invalid"})).is_err());
+}
+
+#[test]
+fn slow_dashboard_only_wakes_once_and_reads_newest_frame() {
+    let mut s = Engine::default();
+    s.frames = Some(Channel::new(|_| Ok(())));
+    assert!(s.replace_frame(json!({"stamp":1})).is_some());
+    for i in 2..100 {
+        assert!(s.replace_frame(json!({"stamp":i})).is_none());
+    }
+    assert_eq!(s.latest["stamp"], 99);
+    s.set_background(true);
+    assert!(s.replace_frame(json!({"stamp":100})).is_none());
+    s.set_background(false);
+    assert!(s.replace_frame(json!({"stamp":101})).is_some());
+}
+
+#[test]
+fn shortcut_enables_control_but_camera_menu_starts_preview_only() {
+    assert_eq!(toggle_action("off", true), Some("start_control"));
+    assert_eq!(toggle_action("off", false), Some("start"));
+    assert_eq!(toggle_action("starting", true), Some("stop"));
+    assert_eq!(toggle_action("preview", true), Some("activate"));
+    assert_eq!(toggle_action("arming", true), Some("pause"));
+    assert_eq!(toggle_action("active", true), Some("pause"));
+    assert_eq!(toggle_action("calibrating", true), None);
 }

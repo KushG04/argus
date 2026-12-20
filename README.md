@@ -6,7 +6,7 @@ Local hand tracking and experimental mouse control for Apple Silicon. The Tauri 
 
 Double-click Argus.app in this checkout after building. Choose Start camera for preview, then Enable mouse control only when ready. Pause control retains the preview. Stop camera releases the device. Closing the window hides it. Quit from the menu bar. Check Settings for macOS permission links, camera index, frame rate, cursor mode and shortcut presets.
 
-The default ⌘ ⇧ G starts preview from idle and toggles mouse control during tracking. ⌘ ⇧ Esc stops the session. Verify emergency stop in preview first. An unavailable shortcut disables mouse activation. Shortcut changes require quitting and reopening.
+Press ⌘ ⇧ G once to start the camera and enable mouse control after permission checks. Press again to pause control while keeping the camera open, or again to resume. If macOS prompts for access, grant it and press the shortcut again. Start camera opens preview only. The tracking view fills the panel and may crop the edges of the image. Calibration shows the entire camera frame. ⌘ ⇧ Esc stops the session. Verify emergency stop in preview first. An unavailable shortcut disables mouse activation. Shortcut changes require quitting and reopening.
 
 This development build depends on the absolute engine path at compile time. Rebuild after moving the checkout. It is not a standalone installer. No microphone or video recording is enabled in the desktop app.
 
@@ -64,7 +64,7 @@ Start with a single pointing hand for at least 150 ms. Verify these actions in t
 | Thumb to index or middle for 65–500 ms, return to point | Left or right click |
 | Two quick index pinches | Two clicks, second marked second_click |
 | Hold index pinch 350 ms then move | Drag until released |
-| Index and middle extended, move along one axis | Horizontal or vertical scroll |
+| Middle and ring or index and middle extended, move along one axis | Horizontal or vertical scroll |
 | Fist, second hand or loss | Cancel and release |
 
 For experimental physical control install with `uv sync --locked --extra mouse`. macOS requires Accessibility for input and Input Monitoring for polling Escape. Check System Settings → Privacy & Security for the launching process. Run `.venv/bin/python -m argus_engine --camera 0 --control` only in a safe test workspace. Press Space to arm. Test Escape first before trying clicks. Restart and verify drag release over an empty canvas by removing your hand. Confirm the camera indicator turns off after quitting.
@@ -92,8 +92,16 @@ The dashboard shows capture-to-detection time and its rolling 95th percentile ov
 
 ### Cursor edges and emergency stop
 
-Argus leaves a small margin on the primary display (4 points at the top and left, 12 at the bottom and right). This keeps gesture movement away from PyAutoGUI's corner stops. Exact edge targets may require the trackpad. The manual corner fail-safe remains enabled. If triggered, move the pointer away from the corner with the trackpad before restarting. Escape and the configured emergency shortcut remain available.
+Argus reaches the menu bar and Dock at the top and bottom of the primary display. The vertical safety margin tapers off within 48 points of each side. Left and right margins remain in place to avoid corner stops. Absolute One Euro mode follows sustained movements more closely near the top and bottom. The manual corner fail-safe remains enabled. If triggered, move the pointer away from the corner with the trackpad before restarting. Escape and the configured emergency shortcut remain available.
 
 ### Testing a click
 
 Stop and restart the camera after Python updates. In preview, point at a target, touch thumb to index for about 0.2 seconds, then return to pointing. Look for the simulated left click. With mouse control enabled, try a harmless button. The camera view briefly shows “Left click” when the worker posts both mouse events. This confirms dispatch only. Check that the intended button responds. A long moving pinch starts a drag. For a right click, bring the middle fingertip out from the palm to meet the thumb.
+
+### Scrolling
+
+Point at a scrollable window first. Extend your middle and ring fingers together with your index and pinky curled, or extend your index and middle fingers. Hold briefly and move the pair up, down or sideways. Both pairs use reverse scrolling on both axes. For momentum, flick quickly and hold the same two fingers still in view. Faster flicks coast farther, for up to 550 ms. To repeat a stroke, pause for about a quarter second, retrace the motion with the same fingers, then swipe again. Argus ignores the return movement after a 150 ms to one second pause. To scroll the opposite way, reverse immediately, travel past the starting point, or hold still for over a second before reversing. Returning to pointing stops the glide. Slow movements stop without coasting. The cursor stays in place during scrolling. Hold a clear pointing pose for about a tenth of a second to resume cursor movement before clicking. The camera label for the new pose is “scroll (middle + ring)”.
+
+### 30 FPS performance check
+
+Use the 30 FPS target and One Euro filter. Compare slow movement, a fast direction change, pinching on a small target, dragging and both scroll pairs. The FPS number measures processed frames. The preview targets up to 30 FPS while open and 2 FPS when closed to the menu bar. Motion processing continues independently. See [benchmarks](docs/benchmarks.md) for the camera-free performance check.

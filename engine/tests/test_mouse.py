@@ -54,7 +54,7 @@ def test_drag(end):
 
 def test_scroll():
     assert run(("scroll",), ("scroll", .6), ("scroll", .6, .4))[-2:] == [
-        ("scroll", 1, 0), ("scroll", 0, -1)]
+        ("scroll", -90, 0), ("scroll", 0, 90)]
 
 
 def test_motion():
@@ -95,6 +95,7 @@ def test_supervisor(reason):
 @pytest.mark.parametrize(("target", "expected"), [
     ((0, 0), (4, 4)), ((1511, 0), (1500, 4)),
     ((0, 981), (4, 970)), ((1511, 981), (1500, 970)),
+    ((756, 0), (756, 0)), ((756, 981), (756, 981)),
     ((756, 491), (756, 491)), ((-12, 1400), (4, 970)),
 ])
 def test_safe_quartz_movement(target, expected, drag):
@@ -356,3 +357,75 @@ def test_margin_keeps_small_reversals_responsive(extent):
     assert values[1] > values[0] and values[-2] < values[-1]
     assert set(np.diff(values)) == {0, 1}
     assert values[64:-64] == list(range(64, extent - 64))
+
+
+@pytest.mark.parametrize("age", [67, 100, 150, 151])
+def test_delayed_release_never_clicks(age):
+    from threading import Event
+    from unittest.mock import Mock as Stub
+    from argus_engine.platform_mac import supervise
+
+    pipe, stop, out = Stub(), Event(), Mock()
+    stamps = iter([0, 50, 100, 150, 180, 250])
+    clock = [0]
+
+    def recv():
+        stamp = next(stamps, None)
+        if stamp is None:
+            raise EOFError
+        clock[0] = stamp + (age if stamp == 250 else 0)
+        return stamp, sample(stamp, "left" if stamp == 180 else "point")
+
+    pipe.recv.side_effect = recv
+    supervise(pipe, stop, Mouse(out, (100, 100)), lambda: False, lambda: clock[0])
+    assert stop.is_set()
+    assert [a[0] for a in out.actions] == ["move"]
+
+
+def test_bottom_pinch_keeps_hovered_icon():
+    mouse = Mouse(Mock(), (1512, 982), kind="one-euro")
+    mouse.active = True
+    for i in range(14):
+        state = "left" if 9 <= i <= 12 else "point"
+        frame = sample(i*33, state)
+        p = frame.hands[0].points
+        p[:, 1] += .44
+        if i == 7:
+            target = mouse.out.actions[-1]
+            assert target[2] > 900
+        if i in (7, 8):
+            p[8, 0] += .035
+            p[4] = p[8] + [.115, 0, 0]
+        mouse.step(frame)
+    assert mouse.out.actions[-2:] == [target, ("left",)]
+
+
+def test_dock_click_releases_at_same_point_even_if_interrupted(monkeypatch):
+    from unittest.mock import Mock as Backend, call
+    from argus_engine import platform_mac
+    q, api = Backend(), Backend()
+    api.position.return_value = (760, 953)
+    q.CGEventCreateMouseEvent.side_effect = ["down", "up"]
+    def interrupt(seconds):
+        assert seconds == .035
+        assert q.CGEventPost.call_count == 1
+        raise RuntimeError("interrupted")
+    monkeypatch.setattr(platform_mac, "sleep", interrupt)
+    with pytest.raises(RuntimeError, match="interrupted"):
+        platform_mac.PyAutoGUI(api, q, (1512, 982)).emit("left")
+    assert q.CGEventPost.call_args_list == [call(q.kCGHIDEventTap, e) for e in ("down", "up")]
+    assert all(c.args[2] == (760, 953) for c in q.CGEventCreateMouseEvent.call_args_list)
+
+
+def test_dock_press_duration(monkeypatch):
+    from unittest.mock import Mock as Backend
+    from argus_engine import platform_mac
+    q, api = Backend(), Backend()
+    api.position.return_value = (760, 953)
+    q.CGEventCreateMouseEvent.side_effect = ["down", "up"]
+    q.CGEventGetTimestamp.return_value = 500
+    monkeypatch.setattr(platform_mac, "sleep", lambda _: None)
+    monkeypatch.setattr(platform_mac, "monotonic_ns", iter([100, 35000100]).__next__)
+    platform_mac.PyAutoGUI(api, q, (1512, 982)).emit("left")
+    q.CGEventSetTimestamp.assert_called_once_with("up", 35000500)
+    assert q.CGEventPost.call_count == 2

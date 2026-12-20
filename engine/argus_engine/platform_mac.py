@@ -1,6 +1,6 @@
 """Experimental macOS mouse worker. Never started by replay."""
 import ctypes
-from time import monotonic_ns
+from time import monotonic_ns, sleep
 
 from .mouse import Mouse
 
@@ -50,6 +50,14 @@ class PyAutoGUI:
                                          2 if action == "second_click" else 1)
         try:
             q.CGEventPost(q.kCGHIDEventTap, events[0])
+            if action != "right" and point[1] >= .88 * self.size[1]:
+                # Give the Dock time to process the press before release.
+                started = monotonic_ns()
+                sleep(.035)
+                # The release was prepared before the press for safety.
+                # Reflect the actual hold in its Quartz timestamp as well.
+                elapsed = monotonic_ns() - started
+                q.CGEventSetTimestamp(events[1], q.CGEventGetTimestamp(events[0]) + elapsed)
         finally:
             q.CGEventPost(q.kCGHIDEventTap, events[1])
         if self.feedback:
@@ -68,8 +76,11 @@ class PyAutoGUI:
             self.api.failSafeCheck()
             x, y = args
             width, height = self.size
-            # Leave room for the arrow at the bottom/right and avoid hot corners.
-            point = (safe_coordinate(x, width), safe_coordinate(y, height))
+            # Reach the menu bar and Dock. Taper the vertical guard away
+            # from the corners so lateral movement has no abrupt step.
+            y = min(height - 1, max(0, y))
+            guard = 1 - min(1., max(0., min(x, width - 1 - x) / 48))
+            point = (safe_coordinate(x, width), round(y + guard * (safe_coordinate(y, height) - y)))
             kind = self.q.kCGEventLeftMouseDragged if self.held else self.q.kCGEventMouseMoved
             self._post(kind, point)
         elif action == "down":
@@ -81,10 +92,12 @@ class PyAutoGUI:
             self._click(action)
         elif action == "scroll":
             dx, dy = args
-            if dx:
-                self.api.hscroll(dx)
-            if dy:
-                self.api.scroll(dy)
+            self.api.failSafeCheck()
+            event = self.q.CGEventCreateScrollWheelEvent(
+                None, self.q.kCGScrollEventUnitPixel, 2, dy, dx)
+            if event is None:
+                raise RuntimeError("macOS could not create a scroll event")
+            self.q.CGEventPost(self.q.kCGHIDEventTap, event)
         else:
             raise ValueError(action)
 
@@ -98,15 +111,23 @@ def supervise(pipe, stopped, mouse: Mouse, escape, clock) -> None:
             if not pipe.poll(.015):
                 continue
             stamp, frame = pipe.recv()
+            if stopped.is_set():
+                break
+            age = clock() - stamp
             if frame is None:
                 mouse.stop()
                 deadline = None
-            elif clock() - stamp <= 150:
+            elif age > 150:
+                break
+            elif age > 66:
+                # Never replay a delayed click or jump through a backlog.
+                # Cancel any drag and require stable tracking again.
+                mouse.stop()
+                deadline = stamp + 220
+            else:
                 deadline = stamp + 220
                 mouse.active = True
                 mouse.step(frame)
-            else:
-                break
     except EOFError:
         return
     finally:

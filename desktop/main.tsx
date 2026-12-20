@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import {
   Scan,
   Settings2,
@@ -80,22 +80,48 @@ function App() {
     [error, fail] = useState(""),
     [busy, wait] = useState(false);
   useEffect(() => {
-    let cancel = false;
-    async function poll() {
+    let cancelled = false,
+      fetching = false,
+      pending = false;
+    let timer = 0;
+    async function refresh() {
+      if (cancelled || document.hidden) return;
+      if (fetching) {
+        pending = true;
+        return;
+      }
+      fetching = true;
+      window.clearTimeout(timer);
       try {
-        const s = await invoke<Snapshot>("status");
-        if (!cancel) set(s);
+        const snapshot = await invoke<Snapshot>("status");
+        if (!cancelled) set(snapshot);
       } catch (e) {
-        fail(String(e));
+        if (!cancelled) fail(String(e));
       } finally {
-        if (!cancel) setTimeout(poll, document.hidden ? 900 : 85);
+        fetching = false;
+        if (!cancelled) {
+          // Fallback for process exit, tray changes and permissions when idle.
+          timer = window.setTimeout(refresh, pending ? 0 : 500);
+          pending = false;
+        }
       }
     }
-    poll();
-    return () => {
-      cancel = true;
+    const frames = new Channel<null>();
+    frames.onmessage = () => {
+      if (!prefs) void refresh();
     };
-  }, []);
+    void invoke("watch_frames", { frames })
+      .then(refresh)
+      .catch((e) => fail(String(e)));
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("focus", refresh);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [prefs]);
   async function call(name: string, args: Record<string, unknown>) {
     wait(true);
     fail("");
@@ -108,7 +134,7 @@ function App() {
       wait(false);
     }
   }
-  if (!data) return <main>{error || "Connecting to Argus…"}</main>;
+  if (!data) return <main className={prefs ? "" : "tracking"}>{error || "Connecting to Argus…"}</main>;
   const { frame: f, settings: c, keys, permissions } = data,
     off = ["off", "error"].includes(f.state),
     active = ["active", "arming"].includes(f.state),
@@ -165,7 +191,7 @@ function App() {
           On device
         </small>
       </header>
-      <main>
+      <main className={prefs ? "" : "tracking"}>
         <section className="title">
           <h1>
             {prefs
@@ -301,7 +327,7 @@ function App() {
                 </div>
                 {f.image ? (
                   <img
-                    className="video"
+                    className={guide ? "video calibration" : "video"}
                     alt="Local mirrored hand tracking"
                     src={"data:image/jpeg;base64," + f.image}
                   />
@@ -451,7 +477,7 @@ function App() {
                   Global shortcuts
                 </h2>
                 <div className="line">
-                  Start / toggle{" "}
+                  Toggle mouse control{" "}
                   <kbd>
                     {keys.find((k) => k.endsWith("G"))?.includes("Option")
                       ? "⌘ ⌥ G"

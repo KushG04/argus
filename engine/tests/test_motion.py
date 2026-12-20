@@ -106,3 +106,63 @@ def test_edge_reversal_does_not_delay_other_axis():
         b.move(np.array([x, .5]))
         assert a.cursor[0] == pytest.approx(b.cursor[0])
         assert a.filter.position[1] <= a.region.high[1]
+
+
+def test_quiet_axis_is_independent_of_horizontal_motion():
+    from argus_engine.benchmark import phase_lag
+    still, sweep = Filter("one-euro", .4), Filter("one-euro", .4)
+    for i, y in enumerate(np.random.default_rng(42).normal(.5, .003, 120)):
+        stamp = i * 1000 // 30
+        a = still.update(np.array([.5, y]), stamp)
+        b = sweep.update(np.array([.5 + .25*np.sin(i / 5), y]), stamp)
+        assert a[1] == pytest.approx(b[1])
+    assert phase_lag(30) < 12
+
+
+@pytest.mark.parametrize("y", [.36, .72])
+def test_slow_menu_bar_and_dock_sweeps(y):
+    mouse = Mouse(Mock(), (1512, 982), kind="one-euro", bounds=(.34, .33, .75, .80))
+    for i in range(60):
+        mouse.last = i * 1000 // 30
+        x = .44 + i * .003
+        mouse.move(np.array([x, y]))
+        if i >= 15:
+            # Trailing by less than one frame at 30 FPS.
+            assert 0 <= x - mouse.previous[0] < .003
+
+
+def test_edge_filter_preserves_stationary_jitter_control():
+    f = Filter("one-euro", .4)
+    samples = .25 + np.random.default_rng(42).normal(0, .006, (90, 2))
+    result = np.array([f.update(x, i * 1000 // 30, edge=1.) for i, x in enumerate(samples)])
+    assert result[15:, 0].std() < .0022
+
+
+@pytest.mark.parametrize("direction", [-1, 1])
+def test_vertical_approach_to_menu_bar_and_dock(direction):
+    mouse = Mouse(Mock(), (1512, 982), kind="one-euro", bounds=(.34, .33, .75, .80))
+    edge = mouse.region.low[1] if direction < 0 else mouse.region.high[1]
+    for i in range(31):
+        mouse.last = i * 1000 // 30
+        y = edge - direction * (30 - i) * .003
+        mouse.move(np.array([.55, y]))
+    assert abs(mouse.previous[1] - edge) < .003
+
+
+@pytest.mark.parametrize("y", [.69, .72])
+def test_dock_slow_sweep_and_reversal(y):
+    mouse = Mouse(Mock(), (1512, 982), kind="one-euro", bounds=(.34, .33, .75, .80))
+    errors = []
+    for i in range(40):
+        x = .5 + .0015 * min(i, 40-i)
+        mouse.last = i * 1000 // 30
+        mouse.move(np.array([x, y]))
+        errors.append(abs(x - mouse.previous[0]))
+    assert np.mean(errors[5:]) < .0015  # one frame of travel
+
+
+def test_dock_at_rest():
+    f = Filter("one-euro", .4)
+    samples = .25 + np.random.default_rng(42).normal(0, .006, (900, 2))
+    result = np.array([f.update(x, i*1000//30, edge=1., dock=1.) for i, x in enumerate(samples)])
+    assert result[15:].std(axis=0).max() < .0025

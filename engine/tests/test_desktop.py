@@ -59,3 +59,69 @@ def test_preview(monkeypatch, calibrate):
         assert data["cursor"] is None
     assert len(data["hands"]) == 2
     assert base64.b64decode(data["image"]).startswith(b"\xff\xd8")
+
+
+def test_latest_overwrites_and_disconnect_clears():
+    slot = desktop.Latest()
+    for n in range(100):
+        slot.append(n)
+    assert slot.take(0) == 99
+    assert slot.take(0) is None
+    slot.append(100)
+    slot.clear()
+    assert slot.take(0) is None
+    slot.close()
+    slot.append(101)
+    assert slot.take(0) is None
+
+
+def test_slow_publisher_keeps_only_the_newest_preview():
+    from types import SimpleNamespace
+
+    started, resume, done, stop = Event(), Event(), Event(), Event()
+    received = []
+
+    def send(state, image):
+        received.append(image)
+        if image == 1:
+            started.set()
+            resume.wait(2)
+        else:
+            done.set()
+
+    pub = desktop.Publisher(send, stop)
+    try:
+        for i in range(1, 101):
+            pub.slot.append(SimpleNamespace(state="preview", data={}, encode=lambda n=i: n))
+            if i == 1:
+                assert started.wait(1)
+        resume.set()
+        assert done.wait(1)
+        assert received == [1, 100]
+    finally:
+        resume.set()
+        pub.close()
+    assert not pub.thread.is_alive()
+
+
+def test_broken_preview_pipe_stops_control():
+    from types import SimpleNamespace
+
+    stop = Event()
+
+    def fail(*args, **kwargs):
+        raise BrokenPipeError
+
+    pub = desktop.Publisher(fail, stop)
+    pub.slot.append(SimpleNamespace(state="active", data={}, encode=lambda: "sample"))
+    assert stop.wait(1)
+    pub.close()
+    assert isinstance(pub.error, BrokenPipeError)
+
+
+def test_background_command_does_not_arm(monkeypatch):
+    queue, stop = SimpleQueue(), Event()
+    monkeypatch.setattr(sys, "stdin", io.StringIO("1 background\n1 foreground\n1 stop\n"))
+    desktop.commands(queue, stop)
+    assert [queue.get_nowait(), queue.get_nowait()] == ["background", "foreground"]
+    assert stop.is_set() and queue.empty()

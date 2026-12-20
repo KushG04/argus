@@ -12,11 +12,14 @@ class Filter:
         self.kind, self.alpha, self.beta = kind, alpha, beta
         self.ms = None
 
-    def update(self, xy: np.ndarray, ms: int) -> np.ndarray:
+    def update(self, xy: np.ndarray, ms: int, *, edge: float = 0., dock: float = 0.) -> np.ndarray:
         if self.ms is None or not 0 < ms - self.ms <= 180:
             self.ms = ms
             self.last = self.position = xy.copy()
             self.speed = np.zeros(2)
+            self.travel = np.zeros(2)
+            self.trend = np.zeros(2)
+            self.run = np.zeros(2)
             self.cov = np.diag([.006**2, 1.])
             return self.position
         dt = (ms - self.ms) / 1000
@@ -35,11 +38,36 @@ class Filter:
         else:
             alpha = self.alpha if self.kind == "ema" else 1.
             if self.kind == "one-euro":
-                self.speed += ((xy - self.last) / dt - self.speed) / (1 + 1 / (2*pi*dt))
+                delta = xy - self.last
+                self.speed += (delta / dt - self.speed) / (1 + 1 / (2*pi*dt))
                 # Increase bandwidth while trailing a moving target. Ignore
                 # sub-jitter residuals and keep the stationary cutoff unchanged.
-                excess = max(0., np.linalg.norm(xy - self.position) - .015)
-                cutoff = 1.1 + self.beta * (np.linalg.norm(self.speed) + excess / dt)
+                residual = np.abs(xy - self.position)
+                # Fast attack, gradual decay. An isolated noisy sample
+                # should not cause an immediate jump in filter gain.
+                self.travel += dt / (.040 + dt) * (residual - self.travel)
+                excess = np.maximum(0., self.travel - .012)
+                # Keep the quiet axis stable during horizontal/vertical
+                # travel. Increase response during sustained motion only.
+                speed = np.abs(self.speed)
+                cutoff = 1.1 + self.beta * (speed + 2.2 * excess / dt)
+                if edge:
+                    # Follow sustained movement along the menu bar and Dock.
+                    # Leave the stationary axis at its usual jitter cutoff.
+                    self.trend += dt / (.065 + dt) * (self.speed - self.trend)
+                    motion = np.clip((np.abs(self.trend) - .035) / .065, 0., 1.)
+                    cutoff += edge * motion * 9
+                else:
+                    self.trend.fill(0.)
+                if dock:
+                    # Slow reversals can cancel out in the velocity estimate.
+                    # Count consecutive steps independently on each axis.
+                    direction = np.where(np.abs(delta) <= .20 * dt, np.sign(delta), 0.)
+                    self.run = np.where(self.run * direction > 0, self.run, 0.) + direction * dt
+                    steady = (np.abs(self.run) >= .12) & (residual > .0015)
+                    cutoff = np.maximum(cutoff, 1.1 + dock * steady * 12)
+                else:
+                    self.run.fill(0.)
                 alpha = 1 / (1 + 1 / (2*pi*dt*cutoff))
             self.position = self.position + alpha * (xy - self.position)
         self.last = xy.copy()
@@ -48,7 +76,10 @@ class Filter:
     def constrain(self, low: np.ndarray, high: np.ndarray) -> np.ndarray:
         """Clear outward momentum independently on each saturated axis."""
         bounded = np.clip(self.position, low, high)
-        self.speed[bounded != self.position] = 0
+        saturated = bounded != self.position
+        self.speed[saturated] = 0
+        self.trend[saturated] = 0
+        self.run[saturated] = 0
         self.position = bounded
         self.last = np.clip(self.last, low, high)
         return self.position

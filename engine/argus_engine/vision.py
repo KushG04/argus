@@ -6,6 +6,7 @@ import cv2
 import mediapipe as mp
 import numpy as np
 
+from .latest import Latest
 from .motion import AbsoluteRegion
 from .tracking import Frame, Hand, Tracker
 
@@ -57,7 +58,7 @@ def draw(image: np.ndarray, frame: Frame) -> None:
         cv2.putText(image, f"{hand.label} #{hand.id}", xy[0], 0, .6, (255, 255, 255), 2)
 
 
-def capture(slot: deque, stop: Event, camera: int, fps: int, width: int, height: int) -> None:
+def capture(slot: deque | Latest, stop: Event, camera: int, fps: int, width: int, height: int) -> None:
     while not stop.is_set():
         cap = cv2.VideoCapture(camera)
         try:
