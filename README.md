@@ -2,11 +2,87 @@
 
 Argus lets you control the pointer, switch apps and desktops, and manage media with one hand on an Apple Silicon Mac. Hand tracking runs locally. The desktop app does not record audio or video.
 
-**[Animated gesture guide](docs/gestures/README.md)** · [Setup](#setup) · [Calibration](#calibrate-motion) · [Troubleshooting](docs/troubleshooting.md)
+| Topic | Sections |
+|---|---|
+| Build | [Setup](#setup) · [Build the desktop app](#build-the-desktop-app) · [Updating local builds](#updating-local-builds) |
+| Test | [Try the CLI safely](#try-the-cli-safely) · [Live CLI control](#live-cli-control) · [Verification](#verification) |
+| Start | [Open Argus](#open-argus) · [Preview](#check-gestures-in-preview) · [Shortcuts](#shortcuts-and-session-controls) |
+| Calibrate | [Calibrate motion](#calibrate-motion) · [Tune pointer movement](#tune-pointer-movement) · [Check performance](#check-performance) |
+| Pointer | [Pointer and scrolling](#pointer-and-scrolling) · [Clicks and dragging](#pointing-clicking-and-dragging) · [Scrolling](#scrolling) |
+| Gestures | [System gestures](#system-gestures) · [Launcher, desktops and windows](#launcher-desktops-and-windows) · [Switching apps](#switching-apps) · [Media controls](#media-controls) |
+| Resources | [Project documentation](#project-documentation) |
+
+## Setup
+
+Tested with macOS 26.6 arm64, Python 3.12 and uv. Run the following from the repository root.
+
+```sh
+cd engine
+uv sync --locked
+curl -fLsS https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task -o hand.task
+echo 'fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1  hand.task' | shasum -a 256 -c -
+```
+
+Stop if verification fails. [MediaPipe Hand Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker/python) runs locally. Downloads are for setup only.
+
+## Build the desktop app
+
+Install Node 24, npm, stable Rust and Xcode. Quit Argus before replacing its bundle. Start in `engine/` after setup. Skip the `export` line if you use a system Rust toolchain.
+
+```sh
+uv sync --locked --extra mouse
+cd ..
+export PATH="$PWD/.tools/cargo/bin:$PATH" CARGO_HOME="$PWD/.tools/cargo" RUSTUP_HOME="$PWD/.tools/rustup"
+cd desktop
+npm ci
+npm run tauri build -- --bundles app
+sh update-app.sh
+cd src-tauri
+cargo test --release --locked
+```
+
+### Updating local builds
+
+Launch the project-root copy. The development build stores the absolute engine path, so rebuild after moving the checkout. Desktop changes require a new bundle. macOS may ask for permissions again after an ad hoc signed rebuild. For Python changes, stop and restart the camera to load the updated engine.
+
+## Try the CLI safely
+
+The CLI is optional. To use the desktop app, skip to [Open Argus](#open-argus).
+
+Run these commands individually from `engine/`. Allow Camera access for your launching app when prompted.
+
+```sh
+.venv/bin/python -m argus_engine --camera 0
+.venv/bin/python -m argus_engine --camera 0 --relative --fps 30 --resolution 640 480 --preview-fps 15
+.venv/bin/python -m argus_engine --camera 0 --record session.jsonl
+.venv/bin/python -m argus_engine --replay session.jsonl
+```
+
+Check the mirrored overlay with one and two hands. Space in the preview toggles mouse simulation. Escape quits. Actions print against a virtual 1440 × 900 display. Recording starts immediately even while simulation is paused. Only use it with consent. Each JSON line contains elapsed milliseconds and up to two hands with ID, label, handedness score and 21 XYZ coordinates. Replay treats the whole file as active and cannot send real input. Keep these sensitive files private. No audio or raw video is saved.
+
+In simulation, try the [pointer](#pointer-and-scrolling), [system](#system-gestures) and [media](#media-controls) gestures. Look for console events such as `left`, `second_click`, `app_next`, `app_select` and `play_pause`. Stop a simulated drag by removing your hand and check for `up`.
+
+### Live CLI control
+
+Install the optional mouse dependencies with `uv sync --locked --extra mouse`. macOS requires Accessibility for input and Input Monitoring for polling Escape. Check System Settings → Privacy & Security for the launching process. Run `.venv/bin/python -m argus_engine --camera 0 --control` only in a safe test workspace. Press Space to arm. Test Escape first before trying clicks. Restart and verify drag release over an empty canvas by removing your hand. Confirm the camera indicator turns off after quitting.
+
+Escape is polled independently of vision in control mode. Focus changes can take Space away from the preview. A forced kill of the input worker itself cannot guarantee release. Primary display only. Avoid sensitive applications.
+
+## Verification
+
+Run from `engine/` after verifying the model checksum in Setup. The tests use simulated input and optional reference images.
+
+```sh
+.venv/bin/python -m pytest -q
+curl -fsSL https://storage.googleapis.com/mediapipe-assets/right_hands.jpg -o right_hands.jpg
+ARGUS_TEST_IMAGE=right_hands.jpg .venv/bin/python -m pytest -q
+```
+
+The reference image enables three additional checks covering tracking, replay and desktop preview. These tests use no webcam and send no real input. To run only the system and media gesture tests, use `.venv/bin/python -m pytest -q tests/test_commands.py tests/test_media.py`.
 
 ## Open Argus
 
-Double-click `Argus.app` in the project root. If you’re starting from a fresh checkout, [set up the engine](#setup) and [build the desktop app](#build-the-desktop-app) first.
+Double-click `Argus.app` in the project root.
 
 ### Check gestures in preview
 
@@ -26,6 +102,30 @@ Argus can display two hands, but a second hand cancels active input. Return to o
 If macOS prompts for access, grant it and press the control shortcut again. Both shortcuts must be available for live control. To change presets, stop the camera, choose a shortcut set in Settings, then quit and reopen Argus.
 
 **Pause control** keeps the preview running. **Stop camera** releases the camera. Closing the window hides it. Use the menu bar icon to reopen or quit Argus.
+
+## Calibrate motion
+
+With the camera stopped, open **Settings** and choose one of three motion profiles. Each stores its own control hand, region, pinch distances, sensitivity and filter. Camera, FPS, cursor mode and shortcuts are shared.
+
+Choose **Calibrate profile**. Calibration shows the full frame even when the dashboard crops the preview. Live control stays disabled throughout.
+
+1. Rest one hand near the center for 0.75 seconds.
+2. Point inside the top-left guide at a comfortable reach for 0.75 seconds.
+3. Repeat at the bottom-right guide.
+4. Tap thumb to index three times, returning to pointing between taps. Skip the hold for this step.
+5. Keep your fingers separated for 0.75 seconds, then save the profile. Cancel to discard the samples.
+
+### Tune pointer movement
+
+- **Absolute mode** maps the four mint corner guides to the primary display. Moving beyond them holds the pointer at the edge. Sensitivity at 1.5× preserves the center and reaches the edges sooner.
+- **Relative mode** moves the cursor by the distance your finger travels. The simulated cursor starts at the center.
+- **Smoothing** responds faster with larger EMA weights or higher One Euro speed response. See [filter and preview benchmarks](docs/benchmarks.md).
+
+The corner fail-safe stays enabled. If it triggers, use the trackpad to move away from the corner before restarting control.
+
+### Check performance
+
+Choose 30 FPS and the One Euro filter. Compare slow movement, quick direction changes, dragging and both scroll pairs. The dashboard reports processed FPS, capture-to-detection time and the rolling 95th percentile over up to 90 frames. Preview targets 30 FPS while visible and 2 FPS when hidden. Tracking continues independently.
 
 ## Pointer and scrolling
 
@@ -99,96 +199,10 @@ Continue moving for additional volume or brightness steps. Release the pose befo
 
 Playback follows the active macOS media player, including supported background apps. Available actions depend on the player, audio output and display.
 
-## Calibrate motion
-
-With the camera stopped, open **Settings** and choose one of three motion profiles. Each stores its own control hand, region, pinch distances, sensitivity and filter. Camera, FPS, cursor mode and shortcuts are shared.
-
-Choose **Calibrate profile**. Calibration shows the full frame even when the dashboard crops the preview. Live control stays disabled throughout.
-
-1. Rest one hand near the center for 0.75 seconds.
-2. Point inside the top-left guide at a comfortable reach for 0.75 seconds.
-3. Repeat at the bottom-right guide.
-4. Tap thumb to index three times, returning to pointing between taps. Skip the hold for this step.
-5. Keep your fingers separated for 0.75 seconds, then save the profile. Cancel to discard the samples.
-
-### Tune pointer movement
-
-- **Absolute mode** maps the four mint corner guides to the primary display. Moving beyond them holds the pointer at the edge. Sensitivity at 1.5× preserves the center and reaches the edges sooner.
-- **Relative mode** moves the cursor by the distance your finger travels. The simulated cursor starts at the center.
-- **Smoothing** responds faster with larger EMA weights or higher One Euro speed response. See [filter and preview benchmarks](docs/benchmarks.md).
-
-The corner fail-safe stays enabled. If it triggers, use the trackpad to move away from the corner before restarting control.
-
-## Setup
-
-Tested with macOS 26.6 arm64, Python 3.12 and uv. Run the following from the repository root.
-
-```sh
-cd engine
-uv sync --locked
-curl -fLsS https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task -o hand.task
-echo 'fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1  hand.task' | shasum -a 256 -c -
-```
-
-Stop if verification fails. [MediaPipe Hand Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker/python) runs locally. Downloads are for setup only.
-
-## Build the desktop app
-
-Install Node 24, npm, stable Rust and Xcode. Quit Argus before replacing its bundle. Start in `engine/` after setup. Skip the `export` line if you use a system Rust toolchain.
-
-```sh
-uv sync --locked --extra mouse
-cd ..
-export PATH="$PWD/.tools/cargo/bin:$PATH" CARGO_HOME="$PWD/.tools/cargo" RUSTUP_HOME="$PWD/.tools/rustup"
-cd desktop
-npm ci
-npm run tauri build -- --bundles app
-sh update-app.sh
-cd src-tauri
-cargo test --release --locked
-```
-
-### Updating local builds
-
-Launch the project-root copy. The development build stores the absolute engine path, so rebuild after moving the checkout. Desktop changes require a new bundle. macOS may ask for permissions again after an ad hoc signed rebuild. For Python changes, stop and restart the camera to load the updated engine.
-
-## Try the CLI safely
-
-Run these commands individually from `engine/`. Allow Camera access for your launching app when prompted.
-
-```sh
-.venv/bin/python -m argus_engine --camera 0
-.venv/bin/python -m argus_engine --camera 0 --relative --fps 30 --resolution 640 480 --preview-fps 15
-.venv/bin/python -m argus_engine --camera 0 --record session.jsonl
-.venv/bin/python -m argus_engine --replay session.jsonl
-```
-
-Check the mirrored overlay with one and two hands. Space in the preview toggles mouse simulation. Escape quits. Actions print against a virtual 1440 × 900 display. Recording starts immediately even while simulation is paused. Only use it with consent. Each JSON line contains elapsed milliseconds and up to two hands with ID, label, handedness score and 21 XYZ coordinates. Replay treats the whole file as active and cannot send real input. Keep these sensitive files private. No audio or raw video is saved.
-
-In simulation, try the gestures above. Look for console events such as `left`, `second_click`, `app_next`, `app_select` and `play_pause`. Stop a simulated drag by removing your hand and check for `up`.
-
-### Live CLI control
-
-Install the optional mouse dependencies with `uv sync --locked --extra mouse`. macOS requires Accessibility for input and Input Monitoring for polling Escape. Check System Settings → Privacy & Security for the launching process. Run `.venv/bin/python -m argus_engine --camera 0 --control` only in a safe test workspace. Press Space to arm. Test Escape first before trying clicks. Restart and verify drag release over an empty canvas by removing your hand. Confirm the camera indicator turns off after quitting.
-
-Escape is polled independently of vision in control mode. Focus changes can take Space away from the preview. A forced kill of the input worker itself cannot guarantee release. Primary display only. Avoid sensitive applications.
-
-## Verification
-
-Run from `engine/` after verifying the model checksum in Setup. The tests use simulated input and optional reference images.
-
-```sh
-.venv/bin/python -m pytest -q
-curl -fsSL https://storage.googleapis.com/mediapipe-assets/right_hands.jpg -o right_hands.jpg
-ARGUS_TEST_IMAGE=right_hands.jpg .venv/bin/python -m pytest -q
-```
-
-The reference image enables three additional checks covering tracking, replay and desktop preview. These tests use no webcam and send no real input. To run only the system and media gesture tests, use `.venv/bin/python -m pytest -q tests/test_commands.py tests/test_media.py`.
-
-### Check performance
-
-Choose 30 FPS and the One Euro filter. Compare slow movement, quick direction changes, dragging and both scroll pairs. The dashboard reports processed FPS, capture-to-detection time and the rolling 95th percentile over up to 90 frames. Preview targets 30 FPS while visible and 2 FPS when hidden. Tracking continues independently.
-
 ## Project documentation
 
-[Architecture](docs/architecture.md) · [Benchmarks](docs/benchmarks.md) · [Project status](docs/progress.md)
+- [Animated gesture guide](docs/gestures/README.md) — Watch each gesture in the mirrored preview.
+- [Troubleshooting](docs/troubleshooting.md) — Check permissions, tracking and gesture recognition.
+- [Architecture](docs/architecture.md) — Follow a frame from camera capture to macOS input.
+- [Benchmarks](docs/benchmarks.md) — Compare motion filters and preview performance.
+- [Project status](docs/progress.md) — Review the roadmap and verification history.
