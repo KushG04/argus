@@ -1,10 +1,12 @@
-# Roadmap
+# Project Status
 
-**Current status** — Phase 4.5 includes one-hand pointer control, calibration, the 30 FPS preview, launcher and window commands, continuous app switching and media controls. The latest user test reported the controls working after the switch to Shaka playback. See the [current gesture guide](../README.md#pointer-and-scrolling) for the active mappings.
+**Current status** — Phase 4.5 includes one-hand pointer control, calibration, the 30 FPS preview, launcher and window commands, continuous app switching and media controls. The latest user test reported the controls working after the switch to Shaka playback. See [Pointer And Scrolling](../README.md#pointer-and-scrolling) for the active mappings.
 
 **Next** — Explore two-hand zoom and window management after this checkpoint. Today the tracker can display two hands, and a second hand cancels control. Two-hand commands and Phase 5 model work have not started.
 
-Unchecked phases include implemented features awaiting validation. The [verification log](#verification-log) preserves earlier experiments and test results. Later entries supersede earlier mappings.
+## Roadmap
+
+Unchecked phases include implemented features awaiting validation. The [Verification Log](#verification-log) preserves earlier experiments and test results. Later entries supersede earlier mappings.
 
 - [x] 0 Architecture and Python workspace
 - [x] 1 Capture, tracking and replay
@@ -18,13 +20,13 @@ Unchecked phases include implemented features awaiting validation. The [verifica
 - [ ] 8 HUD, voice and SDK
 - [ ] 9 Packaging and release validation
 
-## Current verification
+## Current Verification
 
-- Python 3.12.0 and the verified hand landmark model. The default suite passed 369 tests and skipped three image-dependent checks. With the optional reference image all 372 passed. See [verification commands](../README.md#verification).
+- Python 3.12.0 and the verified hand landmark model. The default suite passed 369 tests and skipped three image-dependent checks. With the optional reference image all 372 passed. See [Verification](../README.md#verification).
 - Synthetic sequences and mocked macOS dispatch cover the gesture rules and input release paths. Live feedback applies to the development Mac. Player, display and app support can vary.
-- For targeted follow-up checks, see [Dock clicks](troubleshooting.md#dock-clicks), [app switching](troubleshooting.md#app-switcher) and [media controls](troubleshooting.md#media-controls).
+- For targeted follow-up checks, see [Dock Clicks](troubleshooting.md#dock-clicks), [App Switcher](troubleshooting.md#app-switcher) and [Media Controls](troubleshooting.md#media-controls).
 
-## Verification log
+## Verification Log
 
 0 — Empty main branch, macOS 26.6 arm64, Python 3.12.0, uv 0.13.15, Node 24 and Xcode available. Cargo missing. engine/pyproject.toml and uv.lock synced successfully. OpenCV Contrib supplies cv2. See README for reproduction.
 
@@ -103,4 +105,4 @@ Fist to peace sign — Play/pause requires Fist ready followed by a steady wide 
 
 Shaka playback — Replaced fist-to-peace with a direct 350 ms Shaka hold. Verified the model checksum and 372 tests including the reference image, moving entry, scroll transitions, release and reentry. Live recognition and player response remain to be checked.
 
-Animated gesture guide — Added seven looping GIFs and a local Pillow renderer for the [one-hand gesture guide](gestures/README.md). The illustrations use the current mirrored controls and contain no camera footage.
+Animated gesture guide — Added seven looping GIFs and a local Pillow renderer for the [Animated Gesture Guide](gestures/README.md). The illustrations use the current mirrored controls and contain no camera footage.

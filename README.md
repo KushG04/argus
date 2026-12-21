@@ -2,15 +2,11 @@
 
 Argus lets you control the pointer, switch apps and desktops, and manage media with one hand on an Apple Silicon Mac. Hand tracking runs locally. The desktop app does not record audio or video.
 
-| Topic | Sections |
-|---|---|
-| Build | [Setup](#setup) · [Build the desktop app](#build-the-desktop-app) · [Updating local builds](#updating-local-builds) |
-| Test | [Try the CLI safely](#try-the-cli-safely) · [Live CLI control](#live-cli-control) · [Verification](#verification) |
-| Start | [Open Argus](#open-argus) · [Preview](#check-gestures-in-preview) · [Shortcuts](#shortcuts-and-session-controls) |
-| Calibrate | [Calibrate motion](#calibrate-motion) · [Tune pointer movement](#tune-pointer-movement) · [Check performance](#check-performance) |
-| Pointer | [Pointer and scrolling](#pointer-and-scrolling) · [Clicks and dragging](#pointing-clicking-and-dragging) · [Scrolling](#scrolling) |
-| Gestures | [System gestures](#system-gestures) · [Launcher, desktops and windows](#launcher-desktops-and-windows) · [Switching apps](#switching-apps) · [Media controls](#media-controls) |
-| Resources | [Project documentation](#project-documentation) |
+**Get Started** · [Setup](#setup) · [Build The Desktop App](#build-the-desktop-app) · [Try The CLI Safely](#try-the-cli-safely) · [Verification](#verification)
+
+**Use Argus** · [Open Argus](#open-argus) · [Calibrate Motion](#calibrate-motion) · [Pointer And Scrolling](#pointer-and-scrolling) · [System Gestures](#system-gestures) · [Media Controls](#media-controls)
+
+**Reference** · [Project Documentation](#project-documentation)
 
 ## Setup
 
@@ -25,7 +21,7 @@ echo 'fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1  hand.tas
 
 Stop if verification fails. [MediaPipe Hand Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker/python) runs locally. Downloads are for setup only.
 
-## Build the desktop app
+## Build The Desktop App
 
 Install Node 24, npm, stable Rust and Xcode. Quit Argus before replacing its bundle. Start in `engine/` after setup. Skip the `export` line if you use a system Rust toolchain.
 
@@ -41,11 +37,11 @@ cd src-tauri
 cargo test --release --locked
 ```
 
-### Updating local builds
+### Updating Local Builds
 
 Launch the project-root copy. The development build stores the absolute engine path, so rebuild after moving the checkout. Desktop changes require a new bundle. macOS may ask for permissions again after an ad hoc signed rebuild. For Python changes, stop and restart the camera to load the updated engine.
 
-## Try the CLI safely
+## Try The CLI Safely
 
 The CLI is optional. To use the desktop app, skip to [Open Argus](#open-argus).
 
@@ -60,9 +56,9 @@ Run these commands individually from `engine/`. Allow Camera access for your lau
 
 Check the mirrored overlay with one and two hands. Space in the preview toggles mouse simulation. Escape quits. Actions print against a virtual 1440 × 900 display. Recording starts immediately even while simulation is paused. Only use it with consent. Each JSON line contains elapsed milliseconds and up to two hands with ID, label, handedness score and 21 XYZ coordinates. Replay treats the whole file as active and cannot send real input. Keep these sensitive files private. No audio or raw video is saved.
 
-In simulation, try the [pointer](#pointer-and-scrolling), [system](#system-gestures) and [media](#media-controls) gestures. Look for console events such as `left`, `second_click`, `app_next`, `app_select` and `play_pause`. Stop a simulated drag by removing your hand and check for `up`.
+In simulation, try [Pointer And Scrolling](#pointer-and-scrolling), [System Gestures](#system-gestures) and [Media Controls](#media-controls). Look for console events such as `left`, `second_click`, `app_next`, `app_select` and `play_pause`. Stop a simulated drag by removing your hand and check for `up`.
 
-### Live CLI control
+### Live CLI Control
 
 Install the optional mouse dependencies with `uv sync --locked --extra mouse`. macOS requires Accessibility for input and Input Monitoring for polling Escape. Check System Settings → Privacy & Security for the launching process. Run `.venv/bin/python -m argus_engine --camera 0 --control` only in a safe test workspace. Press Space to arm. Test Escape first before trying clicks. Restart and verify drag release over an empty canvas by removing your hand. Confirm the camera indicator turns off after quitting.
 
@@ -84,7 +80,7 @@ The reference image enables three additional checks covering tracking, replay an
 
 Double-click `Argus.app` in the project root.
 
-### Check gestures in preview
+### Check Gestures In Preview
 
 1. Choose **Start camera**. Use the hand selected in your profile and follow the mirrored preview. The ring shows the simulated cursor.
 2. Try a gesture below. The pose label shows the hand shape Argus sees. The action label shows what Argus would do. Preview sends no input to macOS.
@@ -92,7 +88,7 @@ Double-click `Argus.app` in the project root.
 
 Argus can display two hands, but a second hand cancels active input. Return to one pointing hand to resume.
 
-### Shortcuts and session controls
+### Shortcuts And Session Controls
 
 | Action | Standard | Alternate |
 |---|---|---|
@@ -103,7 +99,7 @@ If macOS prompts for access, grant it and press the control shortcut again. Both
 
 **Pause control** keeps the preview running. **Stop camera** releases the camera. Closing the window hides it. Use the menu bar icon to reopen or quit Argus.
 
-## Calibrate motion
+## Calibrate Motion
 
 With the camera stopped, open **Settings** and choose one of three motion profiles. Each stores its own control hand, region, pinch distances, sensitivity and filter. Camera, FPS, cursor mode and shortcuts are shared.
 
@@ -115,21 +111,21 @@ Choose **Calibrate profile**. Calibration shows the full frame even when the das
 4. Tap thumb to index three times, returning to pointing between taps. Skip the hold for this step.
 5. Keep your fingers separated for 0.75 seconds, then save the profile. Cancel to discard the samples.
 
-### Tune pointer movement
+### Tune Pointer Movement
 
 - **Absolute mode** maps the four mint corner guides to the primary display. Moving beyond them holds the pointer at the edge. Sensitivity at 1.5× preserves the center and reaches the edges sooner.
 - **Relative mode** moves the cursor by the distance your finger travels. The simulated cursor starts at the center.
-- **Smoothing** responds faster with larger EMA weights or higher One Euro speed response. See [filter and preview benchmarks](docs/benchmarks.md).
+- **Smoothing** responds faster with larger EMA weights or higher One Euro speed response. See [Benchmarks.md](docs/benchmarks.md).
 
 The corner fail-safe stays enabled. If it triggers, use the trackpad to move away from the corner before restarting control.
 
-### Check performance
+### Check Performance
 
 Choose 30 FPS and the One Euro filter. Compare slow movement, quick direction changes, dragging and both scroll pairs. The dashboard reports processed FPS, capture-to-detection time and the rolling 95th percentile over up to 90 frames. Preview targets 30 FPS while visible and 2 FPS when hidden. Tracking continues independently.
 
-## Pointer and scrolling
+## Pointer And Scrolling
 
-### Pointing, clicking and dragging
+### Pointing, Clicking And Dragging
 
 Let the pointer settle over the target. Argus holds the pointer in place as you pinch. **Index contact** or **Middle contact** means the fingertips met. Look for the click label on release.
 
@@ -153,11 +149,11 @@ Point at a scrollable window. Extend your **middle and ring fingers** or your **
 | Reverse direction | Reverse immediately or pause for more than a second before moving back. |
 | Stop and resume pointing | Extend only your index finger for about a tenth of a second. |
 
-## System gestures
+## System Gestures
 
 Hold a spread palm or closed fist steady for about 0.2 seconds until **Palm ready** or **Fist ready** appears. Change shape in place or swipe about a fifth of the camera frame along one axis. Wait for the next ready indicator before starting a new command.
 
-### Launcher, desktops and windows
+### Launcher, Desktops And Windows
 
 | Gesture | macOS action |
 |---|---|
@@ -172,7 +168,7 @@ Hold a spread palm or closed fist steady for about 0.2 seconds until **Palm read
 
 Desktop switching requires an adjacent Space and the standard Control–Arrow shortcuts. Window commands depend on the active app supporting the shortcuts.
 
-### Switching apps
+### Switching Apps
 
 | Action | Gesture |
 |---|---|
@@ -183,7 +179,7 @@ Desktop switching requires an adjacent Space and the standard Control–Arrow sh
 
 Argus holds Command while the switcher is open. Wait for it to close before typing.
 
-## Media controls
+## Media Controls
 
 **Shaka 🤙** toggles play/pause. Spread your thumb and pinky and curl the three middle fingers. You can enter the frame in this pose. Hold it for 0.35 seconds to toggle once.
 
@@ -199,10 +195,10 @@ Continue moving for additional volume or brightness steps. Release the pose befo
 
 Playback follows the active macOS media player, including supported background apps. Available actions depend on the player, audio output and display.
 
-## Project documentation
+## Project Documentation
 
-- [Animated gesture guide](docs/gestures/README.md) — Watch each gesture in the mirrored preview.
+- [Animated Gesture Guide](docs/gestures/README.md) — Watch each gesture in the mirrored preview.
 - [Troubleshooting](docs/troubleshooting.md) — Check permissions, tracking and gesture recognition.
 - [Architecture](docs/architecture.md) — Follow a frame from camera capture to macOS input.
 - [Benchmarks](docs/benchmarks.md) — Compare motion filters and preview performance.
-- [Project status](docs/progress.md) — Review the roadmap and verification history.
+- [Project Status](docs/progress.md) — Review the roadmap and verification history.

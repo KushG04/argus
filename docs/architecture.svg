@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="554" viewBox="0 0 960 554" role="img" aria-labelledby="title description">
+  <title id="title">Argus Desktop Tech Stack</title>
+  <desc id="description">The React dashboard communicates with the Rust supervisor through Tauri. The supervisor starts a local Python engine. OpenCV, MediaPipe and NumPy produce tracked hands. Preview simulates gestures. Explicitly enabled live control uses a separate macOS input worker.</desc>
+  <g font-family="Arial, sans-serif" text-anchor="middle" fill="#d5e6f5" font-size="17">
+  <rect width="960" height="554" rx="20" fill="#0b1727"/>
+  <g fill="#142840" stroke="#41668b">
+    <rect x="26" y="24" width="362" height="112" rx="14"/>
+    <rect x="572" y="24" width="362" height="112" rx="14"/>
+    <rect x="26" y="202" width="908" height="136" rx="14"/>
+  </g>
+  <text font-size="14" font-weight="bold" letter-spacing="2" fill="#95ceff" x="207" y="53">DASHBOARD</text>
+  <text font-size="23" font-weight="bold" fill="#f5faff" x="207" y="85">React + TypeScript</text>
+  <text x="207" y="113">Preview, controls and settings</text>
+  <path fill="none" stroke="#9ebad2" stroke-width="2" d="M398 81H562"/>
+  <text font-size="15" fill="#bed4e9" x="480" y="70">Tauri IPC</text>
+  <text font-size="14" font-weight="bold" letter-spacing="2" fill="#95ceff" x="753" y="53">SUPERVISOR</text>
+  <text font-size="23" font-weight="bold" fill="#f5faff" x="753" y="85">Rust + Tauri 2</text>
+  <text x="753" y="113">Tray, shortcuts and permissions</text>
+  <path fill="none" stroke="#9ebad2" stroke-width="2" d="M676 143V195M830 195V143"/>
+  <text font-size="15" fill="#bed4e9" x="620" y="174">Commands</text>
+  <text font-size="15" fill="#bed4e9" x="762" y="174">JSON frames</text>
+  <text font-size="14" font-weight="bold" letter-spacing="2" fill="#95ceff" x="480" y="233">PYTHON 3.12 ENGINE</text>
+  <text font-size="23" font-weight="bold" fill="#f5faff" x="173" y="274">OpenCV</text>
+  <text x="173" y="306">Capture and mirror</text>
+  <path fill="none" stroke="#9ebad2" stroke-width="2" d="M294 269H350M610 269H666"/>
+  <text font-size="23" font-weight="bold" fill="#f5faff" x="480" y="274">MediaPipe</text>
+  <text x="480" y="306">21 landmarks per hand</text>
+  <text font-size="23" font-weight="bold" fill="#f5faff" x="788" y="274">NumPy + Tracker</text>
+  <text x="788" y="306">Hand IDs and positions</text>
+  <path fill="none" stroke="#9ebad2" stroke-width="2" d="M788 338V367H247V395M714 367V395"/>
+  <rect x="26" y="402" width="442" height="128" rx="14" fill="#112f34" stroke="#40988e"/>
+  <rect x="492" y="402" width="442" height="128" rx="14" fill="#302a25" stroke="#b18952"/>
+  <text font-size="14" font-weight="bold" letter-spacing="2" fill="#95ceff" x="247" y="432" style="fill:#70e2cf">PREVIEW</text>
+  <text font-size="23" font-weight="bold" fill="#f5faff" x="247" y="468">Simulated Controller</text>
+  <text x="247" y="501">Virtual cursor and action labels</text>
+  <text font-size="14" font-weight="bold" letter-spacing="2" fill="#95ceff" x="713" y="432" style="fill:#ffcd87">LIVE CONTROL · OPT-IN</text>
+  <text font-size="23" font-weight="bold" fill="#f5faff" x="713" y="468">macOS Input Worker</text>
+  <text x="713" y="501">Quartz, AppKit and PyAutoGUI</text>
+  <path fill="#9ebad2" d="M398 81l12 -6v12Z M562 81l-12 -6v12Z
+      M676 195l-6 -12h12Z M830 143l-6 12h12Z
+      M350 269l-12 -6v12Z M666 269l-12 -6v12Z
+      M247 395l-6 -12h12Z M714 395l-6 -12h12Z"/>
+  </g>
+</svg>
