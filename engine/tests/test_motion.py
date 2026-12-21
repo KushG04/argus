@@ -21,10 +21,16 @@ def test_wizard():
     guide.observe(sample(0))
     guide.observe(sample(100, "lost"))
     assert not guide.samples
-    for step, args in enumerate([(), ("point", .2, .2), ("point", .8, .8), ("left",), ()]):
+    for step, args in enumerate([(), ("point", .2, .2), ("point", .8, .8)]):
         for i in range(9):
             info = guide.observe(sample(step * 900 + i * 100, *args))
         assert info["step"] == step + 1
+    for i, state in enumerate(["point"] + ["left", "point"]*3):
+        info = guide.observe(sample(2700 + i*100, state))
+    assert info["step"] == 4
+    for i in range(9):
+        info = guide.observe(sample(3400 + i*100))
+    assert info["step"] == 5
     config = info["result"]
     assert config.pop("neutral") and config["pinch"] < config["release"]
     mouse = Mouse(Mock(), (101, 101), **config)
@@ -166,3 +172,34 @@ def test_dock_at_rest():
     samples = .25 + np.random.default_rng(42).normal(0, .006, (900, 2))
     result = np.array([f.update(x, i*1000//30, edge=1., dock=1.) for i, x in enumerate(samples)])
     assert result[15:].std(axis=0).max() < .0025
+
+
+def test_calibration_uses_three_tap_cycles_with_runtime_depth_weight():
+    guide = Calibration("Right")
+    guide.values = [[.5, .5], [.2, .2], [.8, .8]]
+    guide.observe(sample(0))
+    for i, depth in enumerate([.04, .05, .08]):
+        for j in range(3):
+            contact = sample(400*i + 100*j + 100, "left")
+            contact.hands[0].points[4, 2] = depth
+            info = guide.observe(contact)
+            assert info["progress"] == pytest.approx(i/3)
+        info = guide.observe(sample(400*i+400))
+    assert info["step"] == 4
+    for i in range(9):
+        info = guide.observe(sample(1300+i*100))
+    assert info["result"]["pinch"] == pytest.approx(.65*.05/.2 + .10)
+
+
+def test_calibration_rejects_fist_lost_hand_long_hold_and_right_pinch():
+    guide = Calibration("Either")
+    guide.values = [[.5, .5], [.2, .2], [.8, .8]]
+    guide.observe(sample(0))
+    fist = sample(100)
+    fist.hands[0].points[4] = fist.hands[0].points[8] = [.5, .76, 0]
+    guide.observe(fist)
+    for i, state in enumerate(["point", "right", "point", "left", "lost", "point"] +
+                              ["left"]*8 + ["point"], 2):
+        guide.observe(sample(i*100, state))
+    assert guide.status()["step"] == 3
+    assert guide.status()["progress"] == 0

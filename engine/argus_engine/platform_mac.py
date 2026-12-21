@@ -1,8 +1,18 @@
 """Experimental macOS mouse worker. Never started by replay."""
 import ctypes
+import subprocess
 from time import monotonic_ns, sleep
 
+from .commands import COMMANDS
 from .mouse import Mouse
+
+
+# NX_KEYTYPE_* from IOKit/hidsystem/ev_keymap.h
+MEDIA_KEYS = {
+    "volume_up": 0, "volume_down": 1,
+    "brightness_up": 2, "brightness_down": 3,
+    "play_pause": 16, "next_track": 17, "previous_track": 18,
+}
 
 
 def safe_coordinate(value: int, extent: int) -> int:
@@ -23,6 +33,7 @@ class PyAutoGUI:
         self.size = size
         self.held = False
         self.feedback = None
+        self.command_up = None
 
     def _post(self, kind: int, point: tuple[int, int]) -> None:
         event = self.q.CGEventCreateMouseEvent(None, kind, point, self.q.kCGMouseButtonLeft)
@@ -64,13 +75,150 @@ class PyAutoGUI:
             self.feedback(action)
 
     def release(self) -> None:
+        self._end_switch(cancel=True)
         if self.held:
             # A manual corner stop must still allow the compensating button-up.
             self._post(self.q.kCGEventLeftMouseUp, tuple(self.api.position()))
             self.held = False
 
+    def _key(self, key: int, flags: int, pid: int | None = None) -> None:
+        q = self.q
+        # Set shortcut flags directly on the key pair.
+        down, up = (q.CGEventCreateKeyboardEvent(None, key, pressed) for pressed in (True, False))
+        if down is None or up is None:
+            raise RuntimeError("macOS could not create a key event")
+        for event in (down, up):
+            q.CGEventSetFlags(event, flags)
+        post = q.CGEventPost if pid is None else q.CGEventPostToPid
+        target = q.kCGHIDEventTap if pid is None else pid
+        try:
+            post(target, down)
+        finally:
+            post(target, up)
+
+    def _media_key(self, key: int) -> None:
+        q = self.q
+        events = []
+        # NX_SUBTYPE_AUX_CONTROL_BUTTONS carries the key and edge in data1.
+        for edge in (0xA00, 0xB00):
+            event = q.NSEvent.otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2_(
+                q.NSSystemDefined, (0, 0), edge, 0, 0, None, 8, (key << 16) | edge, -1)
+            cg = event.CGEvent() if event is not None else None
+            if cg is None:
+                raise RuntimeError("macOS could not create a media key event")
+            events.append(cg)
+        try:
+            q.CGEventPost(q.kCGHIDEventTap, events[0])
+        finally:
+            q.CGEventPost(q.kCGHIDEventTap, events[1])
+
+    def _end_switch(self, cancel: bool) -> None:
+        if self.command_up is None:
+            return
+        q = self.q
+        try:
+            if cancel:
+                self._key(53, q.kCGEventFlagMaskCommand)  # Escape before releasing Command
+        finally:
+            q.CGEventPost(q.kCGHIDEventTap, self.command_up)
+            self.command_up = None
+
+    def _switch(self, reverse: bool) -> None:
+        q = self.q
+        flags = q.kCGEventFlagMaskCommand
+        try:
+            if self.command_up is None:
+                # Prepare the release before sending a single Command down.
+                down = q.CGEventCreateKeyboardEvent(None, 55, True)
+                up = q.CGEventCreateKeyboardEvent(None, 55, False)
+                if down is None or up is None:
+                    raise RuntimeError("macOS could not create Command events")
+                q.CGEventSetFlags(down, flags)
+                q.CGEventSetFlags(up, 0)
+                self.command_up = up
+                q.CGEventPost(q.kCGHIDEventTap, down)
+            if reverse:
+                flags |= q.kCGEventFlagMaskShift
+            self._key(48, flags)  # Tab or Shift-Tab while Command stays down
+        except BaseException:
+            self._end_switch(cancel=False)
+            raise
+
+    def _launcher_pid(self, *, include_search: bool = False) -> int | None:
+        # Apps on macOS 26 is a Spotlight panel. Inspect only window metadata.
+        q = self.q
+        windows = q.CGWindowListCopyWindowInfo(q.kCGWindowListOptionOnScreenOnly, q.kCGNullWindowID)
+        for window in windows or ():
+            if window.get("kCGWindowOwnerName") not in ("Spotlight", "Apps"):
+                continue
+            bounds = window.get("kCGWindowBounds", {})
+            pid = window.get("kCGWindowOwnerPID")
+            # Spotlight shrinks to a single search field when Apps closes.
+            if (pid and bounds.get("Width", 0) > 250
+                    and bounds.get("Height", 0) > (30 if include_search else 100)):
+                return int(pid)
+        return None
+
+    def _command(self, action: str) -> str:
+        if action == "app_cancel":
+            self._end_switch(cancel=True)
+            return action
+        if self.held:
+            return "command_failed"
+        self.api.failSafeCheck()
+        if action in MEDIA_KEYS:
+            if self.command_up is not None:
+                return "command_failed"
+            self._media_key(MEDIA_KEYS[action])
+            return action
+        if action == "app_select":
+            self._end_switch(cancel=False)
+            return action
+        if action in ("app_next", "app_previous"):
+            self._switch(action == "app_previous")
+            return action
+        arrows = {"desktop_left": 123, "desktop_right": 124, "app_expose": 125}
+        if action in arrows:
+            flags = self.q.kCGEventFlagMaskControl | self.q.kCGEventFlagMaskSecondaryFn
+            self._key(arrows[action], flags)
+        elif action == "minimize":
+            self._key(46, self.q.kCGEventFlagMaskCommand)  # Command-M
+        elif action == "fullscreen":
+            self._key(3, self.q.kCGEventFlagMaskControl | self.q.kCGEventFlagMaskCommand)  # Control-Command-F
+        elif action == "close_launcher":
+            pid = self._launcher_pid()
+            if pid is None:
+                return "launcher_hidden"
+            # Never send Escape to the frontmost editor, dialog or browser.
+            self._key(53, 0, pid)
+            # On Tahoe the first Escape can leave Spotlight search behind.
+            sleep(.045)
+            if self._launcher_pid(include_search=True) == pid:
+                self.api.failSafeCheck()
+                self._key(53, 0, pid)
+        else:
+            if action == "open_launcher":
+                if self._launcher_pid() is not None:
+                    return "launcher_visible"
+                args = ["/System/Applications/Apps.app"]
+            elif action == "mission_control":
+                args = ["/System/Applications/Mission Control.app"]
+            else:
+                return "command_failed"
+            try:
+                subprocess.run(["/usr/bin/open", *args], check=True, timeout=.15,
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL)
+            except (OSError, subprocess.SubprocessError):
+                return "command_failed"
+        return action
+
     def emit(self, action: str, *args: int) -> None:
-        if action == "move":
+        if action in COMMANDS:
+            result = self._command(action)
+            if self.feedback:
+                self.feedback(result)
+        elif action == "move":
             # Check the physical pointer before posting, including during a drag.
             # Direct Quartz movement avoids PyAutoGUI's per-event catch-up sleep.
             self.api.failSafeCheck()
@@ -122,7 +270,7 @@ def supervise(pipe, stopped, mouse: Mouse, escape, clock) -> None:
             elif age > 66:
                 # Never replay a delayed click or jump through a backlog.
                 # Cancel any drag and require stable tracking again.
-                mouse.stop()
+                mouse.reset("cancel_stale")
                 deadline = stamp + 220
             else:
                 deadline = stamp + 220
@@ -168,7 +316,7 @@ def worker(pipe, stopped, relative: bool, handshake: bool = False,
         mouse.cursor[:] = api.position()
         if handshake:
             pipe.send("ready")
-            backend.feedback = pipe.send
+            backend.feedback = mouse.feedback = pipe.send
         try:
             supervise(pipe, stopped, mouse,
                       lambda: q.CGEventSourceKeyState(q.kCGEventSourceStateCombinedSessionState, 53),

@@ -27,7 +27,7 @@ From `engine/`, run `.venv/bin/python -m pytest -q tests/test_motion.py -k "dock
 
 ## Desktop preview at 30 FPS
 
-From engine, run `.venv/bin/python -m argus_engine.pipeline_benchmark right_hands.jpg` after obtaining the optional test image as described in the README. The benchmark replaces camera capture and control commands with a paced two-hand image source and a stop signal. It runs the desktop preview path, including MediaPipe, drawing, JPEG and JSON encoding. No OS input is sent.
+From engine, run `.venv/bin/python -m argus_engine.pipeline_benchmark right_hands.jpg` after obtaining the optional test image as described in the [verification instructions](../README.md#verification). The benchmark replaces camera capture and control commands with a paced two-hand image source and a stop signal. It runs the desktop preview path, including MediaPipe, drawing, JPEG and JSON encoding. No OS input is sent.
 
 | Measurement | Before | Updated |
 |---|---:|---:|

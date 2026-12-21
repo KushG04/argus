@@ -1,19 +1,28 @@
 # Roadmap
 
-**Current status** — Phase 4 is in live testing. The desktop app, gesture controls, calibration and 30 FPS preview are implemented. Live feedback confirms ordinary clicks and smoother scrolling. Dock icons still fail to open with a pinch. See [Dock troubleshooting](troubleshooting.md#dock-clicks) for the next check. Phase 5 has not started.
+**Current status** — Phase 4.5 includes one-hand pointer control, calibration, the 30 FPS preview, launcher and window commands, continuous app switching and media controls. The latest user test reported the controls working after the switch to Shaka playback. See the [current gesture guide](../README.md#pointer-and-scrolling) for the active mappings.
 
-Unchecked phases include implemented features awaiting validation. The verification log records results at each milestone, including earlier limitations.
+**Next** — Explore two-hand zoom and window management after this checkpoint. Today the tracker can display two hands, and a second hand cancels control. Two-hand commands and Phase 5 model work have not started.
+
+Unchecked phases include implemented features awaiting validation. The [verification log](#verification-log) preserves earlier experiments and test results. Later entries supersede earlier mappings.
 
 - [x] 0 Architecture and Python workspace
 - [x] 1 Capture, tracking and replay
 - [ ] 2 Mouse rules, mock and live safety verification
 - [ ] 3 Tauri supervisor, IPC, permissions, dashboard and shortcuts
 - [ ] 4 Calibration and filter benchmarks
+- [ ] 4.5 System gestures and live macOS verification
 - [ ] 5 Baselines and temporal models
 - [ ] 6 Gesture Studio
 - [ ] 7 Native actions and profiles
 - [ ] 8 HUD, voice and SDK
 - [ ] 9 Packaging and release validation
+
+## Current verification
+
+- Python 3.12.0 and the verified hand landmark model. The default suite passed 369 tests and skipped three image-dependent checks. With the optional reference image all 372 passed. See [verification commands](../README.md#verification).
+- Synthetic sequences and mocked macOS dispatch cover the gesture rules and input release paths. Live feedback applies to the development Mac. Player, display and app support can vary.
+- For targeted follow-up checks, see [Dock clicks](troubleshooting.md#dock-clicks), [app switching](troubleshooting.md#app-switcher) and [media controls](troubleshooting.md#media-controls).
 
 ## Verification log
 
@@ -57,3 +66,41 @@ Desktop tracking view and shortcut — The camera fills the available panel abov
 Scroll-to-point transition — Reproduced a bottom-edge cursor jump with one misclassified frame for either pair. A break in the scroll pose now cancels momentum and discards the scroll anchor. Cursor movement and pinches resume after 95 ms of continuous pointing. Verified with synthetic dropouts, interrupted pinches, both cursor modes and both scroll pairs. Model checksum verified and 146 tests passed with reference input. Live gesture feel remains to verify.
 
 Dock clicks and repeated scrolling — Hold the hover target earlier during pinch approach in the bottom 12% of the screen. Separate left down and up by 35 ms there, including event timestamps, with release in a finally block. After a substantial scroll and a 150–1000 ms pause, silently retrace the previous stroke on either axis. Immediate reversals and motion past the starting point still scroll. Model checksum verified and 159 tests passed using synthetic hands, reference input and mocked Quartz dispatch. Live feedback confirmed smoother repeated scrolling. Opening apps in the Dock with a pinch still fails despite the longer hold. Next, check whether the click indicator appears over a Dock icon and whether the pointer stays on that icon through release.
+
+Lower-screen tracking — Reverted the Dock-specific Accessibility press path after reports of missed clicks across the screen. Restored Quartz click dispatch and the previous dependency set. Reproduced intermittent movement in a synthetic 30 FPS pointing sweep with small thumb-gap changes. Over 60 acquired frames the previous hold allowed 60 center updates and 31 near the bottom. A uniform 100 ms pinch hold that requires separation before rearming yielded 60 updates in both locations. The click label is centered horizontally to avoid preview cropping. Model checksum verified and 166 tests passed with the reference image, including mock Quartz dispatch after motion. The cause of the live click failures remains unconfirmed.
+
+Phase 4 tap recognition — Added short taps using approach, contact and release evidence, a curled-index check, pointer stabilization for index and middle pinches and visible feedback for contact, click, drag and cancellation. The drag threshold remains 350 ms plus movement. Verified the model checksum and passed 191 tests with the reference image, including synthetic taps, fist cancellation, tracking loss, target locking, drag release and rendered labels. Live tap reliability and Dock behavior remain to verify. Phase 5 has not started.
+
+Intent-based cursor stabilization — A settled pointer and a closing pinch now hold the last displayed target before contact. Opening the fingers, moving away or stalling releases the approach hold. No button detection or snapping. Synthetic tests cover absolute and relative control at 15, 30 and 60 FPS, ordinary hovering, fast movement, cancellation and drag takeover. The model checksum and 204 tests passed with reference input. Live feel and Dock clicks remain to verify.
+
+Click versus drag — Reproduced a false drag with a stationary palm and a curling fingertip during a 429 ms pinch. The same synthetic sequence now emits one left click. Added whole-hand displacement confirmation for drag initiation and checks for finger curl, momentary motion, reversal and opening contact. Model checksum verified and 210 tests passed with the reference image. Live click and drag feel remain to verify.
+
+Click release follow-up — Reproduced a missed tap after four 33 ms opening frames. Increased the return-to-point window from 130 to 220 ms and allowed a clearly separated curled index to straighten after thumb release. A click still requires pointing. Cancellation feedback now gives a reason for 1.6 seconds or until the next gesture. Model checksum verified and 218 tests passed with reference input. The specific cause on the user's live session remains unconfirmed.
+
+Pinch timing and finger selection — Increased the return-to-point allowance from 220 to 260 ms and the upper click duration from 500 to 550 ms. Drag timing stays at 350 ms with confirmed hand movement. Added curled middle-finger recognition and stricter handling of clustered fingertips. A clearly stronger contact can distinguish an index pinch from a nearby middle fingertip or vice versa. Model checksum verified and 226 tests passed with reference input. Live accuracy remains to verify.
+
+Index pinch continuity — Reproduced an index pinch cancelling as a fist during a deep curl. An established left pinch can now survive up to 220 ms of visible, distinct folded index contact, with no movement or drag initiation during the fold. A release to pointing completes the tap. Sustained closure, conflicting tips and lost tracking cancel it. The model checksum and 235 tests passed with the reference image. Live testing remains.
+
+Click calibration — Replaced the held-pinch calibration sample with three point–tap–release cycles. Calibration uses the same depth weighting as live recognition. A distinct tucked index with continued contact can remain curled through the click window. The drag rules and middle-finger right-click mapping are unchanged. Model checksum verified and 240 tests passed with reference input. Live accuracy awaits a new profile calibration.
+
+Phase 4.5 — Added palm and fist launcher transitions, left and right desktop swipes, Mission Control and Show Desktop. Preview shows ready indicators and simulated actions. Verified the model checksum and passed 273 Python tests including mock macOS dispatch and synthetic 15, 30 and 60 FPS swipes. Real launcher visibility, shortcut delivery and live gesture timing are pending verification. No desktop rebuild needed for the commands.
+
+Phase 4.5 gesture corrections — Live feedback confirmed that Apps opened and the first Escape returned to Spotlight. Added a second targeted Escape if the same process still has a visible panel. Reversed horizontal palm swipes and mapped down to Control–Down for App Exposé, matching the development Mac’s trackpad preference. Model checksum verified and 275 tests passed with the reference image. Live dismissal and swipe behavior still need verification.
+
+Fist window controls — Added next and previous running app, minimize and toggle fullscreen gestures. Horizontal app cycling follows the reversed swipe convention and uses alphabetical order. Model checksum verified and 296 Python tests passed, including synthetic swipes at three frame rates, direction changes, app wraparound, skipped helpers, drag exclusion and mocked key events. Live app activation and window behavior remain to verify.
+
+Native app switching — Replaced alphabetical app activation with a held Command and paired Tab events. Fist right advances, fist left goes back, recentering permits another step and an open palm selects. Palm desktop directions are unchanged. Verified model checksum and 305 tests with the reference image, including cancellation, timeout and mocked modifier cleanup. Native switcher behavior still needs live verification.
+
+Continuous app switching — After the opening swipe, moving a closed fist right or left advances or backs up without recentering. Verified the model checksum and all 309 tests with the reference image, including direction changes at three frame rates, jitter, pose interruptions and stopping after fast movement. Live macOS testing remains pending.
+
+Rock media controls — Added play/pause, next and previous track, system volume and display brightness with preview feedback. One pose selects one function, with repeated steps for volume and brightness. Verified the model checksum, uv lock and 349 tests including the reference image. Checked all seven native key pairs with event delivery mocked. Live camera recognition, player response and display support still need hands-on verification.
+
+Rock tuning — Entry motion now settles before recognition. A sustained empty view rearms playback without requiring a pointer pose. Shorter horizontal swipes and smaller wrist rotations use wrist travel to distinguish intent. Brightness thresholds are unchanged. Verified the model checksum and 355 tests with the reference image, including direct entry at three frame rates, leaving and returning, short swipes and wrist pivots. Live testing remains pending.
+
+Peace sign playback — A stationary wide V toggles playback once after 450 ms. Moving two fingers continues to scroll. Rock waits indefinitely for motion, with vertical volume steps, wrist rotation for brightness and unchanged track swipes. Verified the model checksum and 361 tests including the reference image, direct entry, interrupted holds, scroll pauses and alternating media gestures. Live responsiveness remains to be checked.
+
+Fist to peace sign — Play/pause requires Fist ready followed by a steady wide V for 150 ms. A standalone V scrolls. Verified the model checksum and all 366 tests with the reference image, including repeated toggles, interrupted transitions, launcher dismissal and scroll pauses. Live camera testing remains pending.
+
+Shaka playback — Replaced fist-to-peace with a direct 350 ms Shaka hold. Verified the model checksum and 372 tests including the reference image, moving entry, scroll transitions, release and reentry. Live recognition and player response remain to be checked.
+
+Animated gesture guide — Added seven looping GIFs and a local Pillow renderer for the [one-hand gesture guide](gestures/README.md). The illustrations use the current mirrored controls and contain no camera footage.

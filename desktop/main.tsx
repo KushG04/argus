@@ -396,8 +396,11 @@ function App() {
                     <p aria-live="polite">{guide.prompt}</p>
                     <progress max={5} value={guide.step + guide.progress} />
                     <p>
-                      Use one hand ({profile.hand.toLowerCase()}). Hold each
-                      position steady for 0.75 seconds. Control is disabled.
+                      Use one hand ({profile.hand.toLowerCase()}).{" "}
+                      {guide.step === 3
+                        ? "Return to pointing between taps."
+                        : "Hold each position steady for 0.75 seconds."}{" "}
+                      Control is disabled.
                     </p>
                     {guide.result && (
                       <button

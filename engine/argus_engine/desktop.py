@@ -8,9 +8,10 @@ from math import ceil
 from queue import SimpleQueue
 
 from .calibration import Calibration
+from .commands import COMMANDS
 from .latest import Latest
 from .preview import Preview, Publisher
-from .mouse import Mouse, Mock, SCROLL_TIPS, pose
+from .mouse import Mouse, Mock, pose
 from .platform_mac import worker
 
 
@@ -30,6 +31,36 @@ def commands(queue: SimpleQueue, stop) -> None:
         stop.set()
 
 
+class ClickFeedback:
+    labels = {**COMMANDS, "rock_ready": "Rock ready", "palm_ready": "Palm ready", "fist_ready": "Fist ready",
+              "launcher_hidden": "Apps not visible",
+              "launcher_visible": "Apps already visible", "command_failed": "Command unavailable",
+              "left": "Left click", "right": "Right click", "second_click": "Double click",
+              "pinch_left": "Index contact", "pinch_right": "Middle contact",
+              "drag": "Dragging",
+              "cancel_tracking": "Cancelled - tracking lost",
+              "cancel_fist": "Cancelled - fist detected",
+              "cancel_ambiguous": "Cancelled - unclear hand",
+              "cancel_moved": "Cancelled - hand moved",
+              "cancel_release": "Cancelled - slow release",
+              "cancel_pose": "Cancelled - pose changed",
+              "cancel_long": "Cancelled - held too long",
+              "cancel_brief": "Cancelled - unclear tap",
+              "cancel_repeat": "Cancelled - taps too close",
+              "cancel_stale": "Cancelled - delayed frame"}
+
+    def __init__(self):
+        self.event = ""
+        self.until = 0
+
+    def update(self, event: str, ms: int) -> None:
+        self.event = event
+        self.until = ms + (1600 if event.startswith("cancel_") or event in COMMANDS else 650)
+
+    def label(self, ms: int) -> str:
+        return self.labels[self.event] if self.event and ms < self.until else ""
+
+
 def run(camera: int, fps: int, relative: bool, motion: dict | None = None, calibrate: bool = False, preview_fps: int = 30) -> None:
     options = dict(motion or {})
     options.pop("neutral", None)
@@ -38,7 +69,7 @@ def run(camera: int, fps: int, relative: bool, motion: dict | None = None, calib
     preview.active = True
     guide = Calibration(preview.hand) if calibrate else None
     timings = deque(maxlen=90)
-    scroll_labels = {}
+    held_poses = {}
     details = {}
     last_event = ""
     ctx = get_context("spawn")
@@ -51,11 +82,10 @@ def run(camera: int, fps: int, relative: bool, motion: dict | None = None, calib
     stream = threading.Thread(target=capture, args=(slot, stop, camera, fps, 640, 480), daemon=True)
     child = sender = failures = None
     ready = False
-    click_until = 0
-    click_labels = {"left": "Left click", "right": "Right click", "second_click": "Double click"}
+    simulated, live = ClickFeedback(), ClickFeedback()
+    preview.feedback = lambda event: simulated.update(event, preview.last)
     publisher = Publisher(send, stop)
     error = None
-    click_label = ""
     state = "calibrating" if guide else "preview"
     try:
         with detector("hand.task") as model:
@@ -77,6 +107,7 @@ def run(camera: int, fps: int, relative: bool, motion: dict | None = None, calib
                         continue
                     if guide:
                         continue
+                    simulated.event = live.event = ""
                     if cmd == "pause":
                         state = "preview"
                         if sender:
@@ -100,9 +131,9 @@ def run(camera: int, fps: int, relative: bool, motion: dict | None = None, calib
                         ready = True
                         if state == "arming":
                             state = "active"
-                    elif response in click_labels:
-                        click_until = now() + 600
-                        click_label = click_labels[response]
+                    elif response in live.labels:
+                        if state == "active":
+                            live.update(response, now())
                     else:
                         break
                 if now() - last > 8000:
@@ -115,7 +146,7 @@ def run(camera: int, fps: int, relative: bool, motion: dict | None = None, calib
                 if stamp <= last or now() - stamp > 150:
                     continue
                 if stamp - last > 180:
-                    scroll_labels.clear()
+                    held_poses.clear()
                 last = stamp
                 frame = detect(model, tracker, image, stamp)
                 elapsed = now() - stamp
@@ -129,22 +160,23 @@ def run(camera: int, fps: int, relative: bool, motion: dict | None = None, calib
                 elif state == "preview":
                     preview.step(frame)
                     for event in log.actions:
+                        if event[0] in simulated.labels:
+                            simulated.update(event[0], stamp)
                         if event[0] != "move":
-                            last_event = " ".join(map(str, event))
+                            last_event = COMMANDS.get(event[0], " ".join(map(str, event)))
                     log.actions.clear()
                     details = {"event": last_event, "cursor": (preview.cursor / preview.limit).tolist()
-                               if preview.previous is not None else None}
+                               if preview.previous is not None or preview.mode in ("left", "right") else None}
                 else:
                     preview.reset()
                     last_event = ""
                     details = {}
-                # Track the same relaxed hold thresholds between dashboard
-                # refreshes, including when control runs in another process.
-                hands = [dict(label=h.label, pose=pose(h, scroll_labels.get(h.id, ""),
+                # A curled pinch needs the preceding point or contact, just
+                # as scrolling needs the preceding finger pair.
+                hands = [dict(label=h.label, pose=pose(h, held_poses.get(h.id, ""),
                                                       preview.pinch, preview.release))
                          for h in frame.hands]
-                scroll_labels = {h.id: info["pose"] for h, info in zip(frame.hands, hands)
-                                 if len(hands) == 1 and info["pose"] in SCROLL_TIPS}
+                held_poses = {frame.hands[0].id: hands[0]["pose"]} if len(hands) == 1 else {}
                 count += 1
                 if stamp - start >= 1000:
                     rate = round(count * 1000 / (stamp - start), 1)
@@ -160,7 +192,7 @@ def run(camera: int, fps: int, relative: bool, motion: dict | None = None, calib
                                 p95=sorted(timings)[ceil(.95 * len(timings)) - 1],
                                 hands=hands)
                     region = None if guide or relative else preview.region
-                    click = click_label if state == "active" and stamp < click_until else ""
+                    click = (live if state == "active" else simulated).label(stamp)
                     publisher.slot.append(Preview(state, image, frame, region, click, data))
     finally:
         stop.set()

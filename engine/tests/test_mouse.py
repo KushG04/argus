@@ -5,7 +5,7 @@ from argus_engine.mouse import Mock, Mouse
 from argus_engine.tracking import Frame, Hand, replay
 
 
-def sample(t, state="point", x=.5, y=.3):
+def sample(t, state="point", x=.5, y=.3, shift=0.):
     if state == "lost":
         return Frame(t, [])
     p = np.zeros((21, 3))
@@ -19,6 +19,7 @@ def sample(t, state="point", x=.5, y=.3):
         p[4] = p[12 if state == "right" else 8]
         if state == "near":
             p[4, 0] += .07
+    p[:, 0] += shift
     return Frame(t, [Hand(0, "Right", p)])
 
 
@@ -46,9 +47,14 @@ def test_near_and_loss():
     assert all(a[0] == "move" for a in run(("near",), (), ("left",), ("lost",), ()))
 
 
+def drag_steps():
+    # Translate the whole hand after a hold, preserving fingertip contact.
+    return [("left",)] * 5 + [("left", .5, .3, shift) for shift in (.05, .08)]
+
+
 @pytest.mark.parametrize("end", [[], [("lost",)], [()], [("right",)]])
 def test_drag(end):
-    actions = run(*([("left",)] * 5), ("left", .6), *end)
+    actions = run(*drag_steps(), *end)
     assert [a[0] for a in actions] == ["move", "down", "move", "up"]
 
 
@@ -67,7 +73,7 @@ def test_supervisor(reason):
     from threading import Event
     from argus_engine.platform_mac import supervise
 
-    frames = [sample(i*80, *s) for i, s in enumerate([(), (), ()] + [("left",)]*5 + [("left", .6)])]
+    frames = [sample(i*80, *s) for i, s in enumerate([(), (), ()] + drag_steps())]
 
     class Pipe:
         time = 0
@@ -295,6 +301,7 @@ def calibrated_sequence(steps):
     (["bent"]*5 + ["point"], ["left"]),
     (["depth"]*4 + ["point"], ["left"]),
     (["left"]*4 + ["opening", "point"], ["left"]),
+    (["left"]*4 + ["opening"]*4 + ["point"], ["left"]),
     (["left"]*4 + ["released"]*18, ["left"]),
     (["right"]*5 + ["scroll", "point"], ["right"]),
     (["fist"]*5 + ["point"], []),

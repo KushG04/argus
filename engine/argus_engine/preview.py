@@ -28,8 +28,13 @@ class Preview:
             draw_region(image, self.region)
         draw(image, self.frame)
         if self.click:
-            cv2.rectangle(image, (10, 48), (185, 84), (24, 32, 44), -1)
-            cv2.putText(image, self.click, (20, 73), 0, .65, (210, 240, 118), 2)
+            # The dashboard crops the camera edges to fill the panel.
+            width = cv2.getTextSize(self.click, 0, .65, 2)[0][0]
+            x = (image.shape[1] - width) // 2
+            y = image.shape[0] // 4
+            cv2.rectangle(image, (x - 10, y - 25), (x + width + 10, y + 11), (24, 32, 44), -1)
+            color = (110, 155, 255) if self.click.startswith("Cancelled") else (210, 240, 118)
+            cv2.putText(image, self.click, (x, y), 0, .65, color, 2)
         step = self.data.get("guide", {}).get("step")
         if step in (1, 2):
             height, width = image.shape[:2]
