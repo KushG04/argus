@@ -23,6 +23,18 @@ Argus runs locally on macOS. The desktop app controls the session, a Python engi
 4. **Enable Control.** The supervisor checks shortcut registration and [macOS Permissions](../desktop/src-tauri/src/permissions.rs). The worker checks Accessibility and Input Monitoring before acknowledging readiness. Using the global control shortcut from idle requests activation on the first preview frame.
 5. **Pause Or Stop.** Pause releases held input and returns to preview. Stop invalidates pending activation and shuts down the engine. Rust waits up to two seconds before forcing termination. Closing the window hides the dashboard and leaves the session running.
 
+### Menu Bar Lifecycle
+
+The dashboard starts hidden until Tauri installs the tray and registers shortcuts. Existing profiles default to `menuBarOnly: false`. When enabled with both shortcuts registered, the app launches under the macOS accessory activation policy with no engine process. Closing the dashboard returns to accessory mode. Opening it restores the regular activation policy and focuses the window. Neither operation activates tracking.
+
+The global toggle requests a full stop during live control when the dashboard is closed in menu bar mode. In the foreground it pauses control and keeps the preview. The emergency shortcut always requests a stop. The menu bar preference may change during a session, while camera and profile changes still require stopping the camera.
+
+### Login Items
+
+The [Login Module](../desktop/src-tauri/src/login.rs) calls Apple's [SMAppService](https://developer.apple.com/documentation/servicemanagement/smappservice/mainapp) through a small [Objective-C Bridge](../desktop/src-tauri/src/login.m) on macOS 13 and later. The General settings switch registers or unregisters the main app only on an explicit change. Startup and window focus read the system status so external changes appear in Settings. No separate login helper or launch agent is installed.
+
+An enabled or pending login item selects menu bar mode without overwriting the stored preference. A pending item needs approval before macOS can start it. Neither registration nor login requests camera or mouse permissions.
+
 ### Process Communication
 
 | Connection | Data And Direction |

@@ -106,3 +106,9 @@ Fist to peace sign — Play/pause requires Fist ready followed by a steady wide 
 Shaka playback — Replaced fist-to-peace with a direct 350 ms Shaka hold. Verified the model checksum and 372 tests including the reference image, moving entry, scroll transitions, release and reentry. Live recognition and player response remain to be checked.
 
 Animated gesture guide — Added seven looping GIFs and a local Pillow renderer for the [Animated Gesture Guide](gestures/README.md). The illustrations use the current mirrored controls and contain no camera footage.
+
+Menu bar mode — Added optional accessory startup and close behavior, a hidden-window shortcut that stops the camera, and four settings sections. Seven Rust tests and the desktop build passed. Verified the signed project bundle launches in accessory mode with an isolated profile and no engine. Manual checks remain for the live shortcut and window transitions.
+
+Launch at login — Added an opt-in macOS Login Items switch, approval guidance and a Finder shortcut for identifying the running bundle during permission recovery. Verified the signed project copy reopened and links ServiceManagement. Eight Rust and 372 Python tests passed. Actual login and fresh system grants require user approval and remain unverified.
+
+Local signing and menu bar visibility — Verified two different builds against the same bundle identifier and local signing certificate. Added a persistent menu item name and a refresh button in General settings. The user confirmed that enabling ChatGPT in macOS Menu Bar settings restored Argus, and Control Center logged the unblock. Permission retention across updates remains unverified. Eight Rust tests, 372 Python tests and the model checksum passed.

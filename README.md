@@ -39,7 +39,9 @@ cargo test --release --locked
 
 ### Updating Local Builds
 
-Launch the project-root copy. The development build stores the absolute engine path, so rebuild after moving the checkout. Desktop changes require a new bundle. macOS may ask for permissions again after an ad hoc signed rebuild. For Python changes, stop and restart the camera to load the updated engine.
+For stable local signing on a new Mac, optionally run `sh create-local-identity.sh` once from `desktop/` before running `sh update-app.sh`. The signing key stays in your login Keychain. The ignored file `.tools/argus-signing.sha1` stores the public certificate fingerprint. This setup is for local development only.
+
+After desktop changes or moving the checkout, quit Argus and run `npm run tauri build -- --bundles app` followed by `sh update-app.sh` from `desktop/`. The update script reuses the configured identity and verifies the project-root copy. Launch that copy. For Python changes, stop and restart the camera to load the updated engine.
 
 ## Try The CLI Safely
 
@@ -80,6 +82,18 @@ The reference image enables three additional checks covering tracking, replay an
 
 Double-click `Argus.app` in the project root.
 
+### Launch At Login
+
+Turn on **Settings → General → Launch at login** on macOS 13 or later. Argus registers the current app with macOS and starts in the menu bar with the camera off. If approval is pending, choose **Open Login Items** and allow Argus. Use **⌘ ⇧ G** to start control when ready.
+
+Launch at login keeps menu bar mode on. Turning it off restores your previous menu bar preference. Quitting Argus ends the current session and leaves the login setting intact.
+
+### Menu Bar Mode
+
+Turn on **Settings → General → Menu bar mode** to launch Argus in the menu bar with the camera off. This option is off by default. Closing the window hides the Dock icon and preserves the current session. Choose **Open Argus** from the menu bar to bring back the dashboard and Dock icon.
+
+With the window closed in this mode, **⌘ ⇧ G** starts mouse control from idle or fully stops the camera during live control. The alternate preset uses **⌘ ⌥ G**. If a permission needs attention, Argus can reopen the dashboard. **Quit Argus** ends the app and unregisters the shortcuts until the next launch.
+
 ### Check Gestures In Preview
 
 1. Choose **Start camera**. Use the hand selected in your profile and follow the mirrored preview. The ring shows the simulated cursor.
@@ -95,13 +109,13 @@ Argus can display two hands, but a second hand cancels active input. Return to o
 | Start with control enabled, pause or resume | ⌘ ⇧ G | ⌘ ⌥ G |
 | Emergency stop | ⌘ ⇧ Esc | ⌘ ⌥ K |
 
-If macOS prompts for access, grant it and press the control shortcut again. Both shortcuts must be available for live control. To change presets, stop the camera, choose a shortcut set in Settings, then quit and reopen Argus.
+If macOS prompts for access, grant it and press the control shortcut again. Both shortcuts must be available for live control. To change presets, stop the camera, choose a shortcut set in **Settings → General**, then quit and reopen Argus.
 
 **Pause control** keeps the preview running. **Stop camera** releases the camera. Closing the window hides it. Use the menu bar icon to reopen or quit Argus.
 
 ## Calibrate Motion
 
-With the camera stopped, open **Settings** and choose one of three motion profiles. Each stores its own control hand, region, pinch distances, sensitivity and filter. Camera, FPS, cursor mode and shortcuts are shared.
+With the camera stopped, open **Settings → Motion & calibration** and choose one of three motion profiles. Each stores its own control hand, region, pinch distances, sensitivity and filter. Use **Camera & cursor** to set the shared camera, FPS and cursor mode. Shortcuts are shared across profiles.
 
 Choose **Calibrate profile**. Calibration shows the full frame even when the dashboard crops the preview. Live control stays disabled throughout.
 

@@ -1,3 +1,5 @@
+mod login;
+use login::Login;
 mod permissions;
 mod profiles;
 use serde_json::{json, Value};
@@ -25,10 +27,19 @@ struct Engine {
     latest: Value,
     serial: u64,
     settings: Value,
+    login: Login,
     keys: Vec<String>,
     permissions: permissions::Permissions,
 }
 impl Engine {
+    fn menu_bar_only(&self) -> bool {
+        self.settings["menuBarOnly"] == true || self.login.registered()
+    }
+
+    fn hidden_in_menu_bar(&self) -> bool {
+        self.background && self.menu_bar_only()
+    }
+
     // Limit the number of outstanding frame notifications to one. The next
     // snapshot reads the newest frame regardless of how long rendering took.
     fn replace_frame(&mut self, frame: Value) -> Option<Channel<()>> {
@@ -81,6 +92,9 @@ fn stop(e: &mut Engine) {
     }
 }
 fn settings(value: &Value) -> Result<(u64, u64, &str), String> {
+    if value.get("menuBarOnly").is_some_and(|v| !v.is_boolean()) {
+        return Err("Invalid menu bar setting".into());
+    }
     if !matches!(value["shortcuts"].as_str(), Some("standard" | "alternate")) {
         return Err("Invalid shortcuts".into());
     }
@@ -236,7 +250,7 @@ fn status(app: AppHandle) -> Value {
     let mut e = state(&app).lock().unwrap();
     e.notified = false;
     let access = e.permissions.status();
-    json!({"permissions":access,"frame":e.latest,"settings":e.settings,"keys":e.keys})
+    json!({"login":e.login.label(),"permissions":access,"frame":e.latest,"settings":e.settings,"keys":e.keys})
 }
 #[tauri::command]
 fn configure(app: AppHandle, value: Value) -> Result<(), String> {
@@ -244,7 +258,12 @@ fn configure(app: AppHandle, value: Value) -> Result<(), String> {
     profiles::validate(&value)?;
     let mut e = state(&app).lock().unwrap();
     if e.child.is_some() {
-        return Err("Stop camera before editing".into());
+        // Menu bar behavior is independent of the running camera and profile.
+        let mut allowed = e.settings.clone();
+        allowed["menuBarOnly"] = value["menuBarOnly"].clone();
+        if value != allowed {
+            return Err("Stop camera before editing".into());
+        }
     }
     let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&dir)
@@ -253,6 +272,46 @@ fn configure(app: AppHandle, value: Value) -> Result<(), String> {
     e.settings = value;
     Ok(())
 }
+#[tauri::command]
+fn set_login(app: AppHandle, enable: bool) -> Result<(), String> {
+    let updated = Login::configure(enable)?;
+    state(&app).lock().unwrap().login = updated;
+    Ok(())
+}
+
+const TRAY_ID: &str = "argus";
+
+#[tauri::command]
+fn restore_menu_icon(app: AppHandle) -> Result<(), String> {
+    let tray = app
+        .tray_by_id(TRAY_ID)
+        .ok_or("Menu bar item unavailable. Reopen Argus.")?;
+    // Recreate the native item only on request. The Tauri handle retains the
+    // menu, template image and callbacks. Respect macOS visibility controls.
+    tray.set_visible(false).map_err(|e| e.to_string())?;
+    tray.set_visible(true).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn reveal_app() -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let bundle = exe
+        .ancestors()
+        .find(|p| p.extension().is_some_and(|s| s == "app"))
+        .ok_or("Run the built Argus.app to reveal its location.")?;
+    let status = Command::new("/usr/bin/open")
+        .arg("-R")
+        .arg(bundle)
+        .status()
+        .map_err(|e| e.to_string())?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err("Could not reveal Argus.app in Finder.".into())
+    }
+}
+
 #[tauri::command]
 fn permission(kind: String) -> Result<(), String> {
     if !matches!(kind.as_str(), "Camera" | "Accessibility" | "ListenEvent") {
@@ -267,15 +326,24 @@ fn permission(kind: String) -> Result<(), String> {
     Ok(())
 }
 fn show(app: &AppHandle) {
-    state(app).lock().unwrap().set_background(false);
+    let restore_dock = {
+        let mut e = state(app).lock().unwrap();
+        let restore = e.hidden_in_menu_bar();
+        e.set_background(false);
+        restore
+    };
+    if restore_dock {
+        let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
+    }
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
     }
 }
-fn toggle_action(current: &str, shortcut: bool) -> Option<&'static str> {
+fn toggle_action(current: &str, shortcut: bool, hidden: bool) -> Option<&'static str> {
     match current {
+        "active" | "arming" if shortcut && hidden => Some("stop"),
         "active" | "arming" => Some("pause"),
         "preview" => Some("activate"),
         "off" | "error" => Some(if shortcut { "start_control" } else { "start" }),
@@ -288,7 +356,11 @@ fn toggle(app: &AppHandle, shortcut: bool) {
     let (action, session) = {
         let e = state(app).lock().unwrap();
         (
-            toggle_action(e.latest["state"].as_str().unwrap_or(""), shortcut),
+            toggle_action(
+                e.latest["state"].as_str().unwrap_or(""),
+                shortcut,
+                e.hidden_in_menu_bar(),
+            ),
             e.serial,
         )
     };
@@ -309,6 +381,10 @@ fn main() {
             control,
             status,
             configure,
+            set_login,
+            login::open_login_items,
+            reveal_app,
+            restore_menu_icon,
             permission,
         ])
         .setup(|app| {
@@ -326,6 +402,7 @@ fn main() {
             {
                 let mut s = state(app.handle()).lock().unwrap();
                 s.settings = config;
+                s.login = Login::read();
                 s.latest = json!({"state":"off"});
             }
             for key in if alternate {
@@ -356,7 +433,9 @@ fn main() {
             let end = item("stop", "Stop camera")?;
             let quit = item("quit", "Quit Argus")?;
             let menu = Menu::with_items(app, &[&open, &tracking, &end, &quit])?;
-            TrayIconBuilder::new()
+            let tray = TrayIconBuilder::with_id(TRAY_ID)
+                .autosave_name("ArgusMenuBar")
+                .tooltip("Argus")
                 .icon_templated(tauri::include_image!("icons/menu.png"))
                 .menu(&menu)
                 .on_menu_event(|a, event| match event.id.as_ref() {
@@ -369,8 +448,32 @@ fn main() {
                     _ => (),
                 })
                 .build(app)?;
+            // Register the tray before hiding the dashboard so there is always
+            // a route back to Settings, even if shortcut registration failed.
+            let hidden = {
+                let mut e = state(app.handle()).lock().unwrap();
+                let hidden = e.menu_bar_only() && e.keys.len() == 2;
+                e.set_background(hidden);
+                hidden
+            };
+            if hidden {
+                app.handle()
+                    .set_activation_policy(tauri::ActivationPolicy::Accessory)?;
+            } else {
+                app.get_webview_window("main").unwrap().show()?;
+            }
             let handle = app.handle().clone();
             thread::spawn(move || {
+                if std::env::var_os("ARGUS_TRAY_DIAGNOSTICS").is_some() {
+                    thread::sleep(Duration::from_secs(1));
+                    let visible = tray.with_inner_tray_icon(|icon| {
+                        icon.ns_status_item().map(|item| item.isVisible())
+                    });
+                    eprintln!(
+                        "Argus menu bar: visible={visible:?} bounds={:?}",
+                        tray.rect()
+                    );
+                }
                 let mut previous = Value::Null;
                 loop {
                     let current = state(&handle).lock().unwrap().latest["state"].clone();
@@ -394,10 +497,26 @@ fn main() {
             Ok(())
         })
         .on_window_event(|w, event| {
+            if let tauri::WindowEvent::Focused(true) = event {
+                // A user may have changed Login Items while Argus was inactive.
+                let login = Login::read();
+                state(w.app_handle()).lock().unwrap().login = login;
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
-                state(w.app_handle()).lock().unwrap().set_background(true);
-                let _ = w.hide();
+                if w.hide().is_err() {
+                    return;
+                }
+                let hidden = {
+                    let mut e = state(w.app_handle()).lock().unwrap();
+                    e.set_background(true);
+                    e.hidden_in_menu_bar()
+                };
+                if hidden {
+                    let _ = w
+                        .app_handle()
+                        .set_activation_policy(tauri::ActivationPolicy::Accessory);
+                }
             }
         })
         .build(tauri::generate_context!())
@@ -436,11 +555,53 @@ fn slow_dashboard_only_wakes_once_and_reads_newest_frame() {
 
 #[test]
 fn shortcut_enables_control_but_camera_menu_starts_preview_only() {
-    assert_eq!(toggle_action("off", true), Some("start_control"));
-    assert_eq!(toggle_action("off", false), Some("start"));
-    assert_eq!(toggle_action("starting", true), Some("stop"));
-    assert_eq!(toggle_action("preview", true), Some("activate"));
-    assert_eq!(toggle_action("arming", true), Some("pause"));
-    assert_eq!(toggle_action("active", true), Some("pause"));
-    assert_eq!(toggle_action("calibrating", true), None);
+    assert_eq!(toggle_action("off", true, false), Some("start_control"));
+    assert_eq!(toggle_action("off", false, false), Some("start"));
+    assert_eq!(toggle_action("starting", true, false), Some("stop"));
+    assert_eq!(toggle_action("preview", true, false), Some("activate"));
+    assert_eq!(toggle_action("arming", true, false), Some("pause"));
+    assert_eq!(toggle_action("active", true, false), Some("pause"));
+    assert_eq!(toggle_action("calibrating", true, false), None);
+}
+
+#[test]
+fn menu_bar_shortcut_only_stops_camera_when_hidden_and_enabled() {
+    let mut e = Engine::default();
+    e.settings = profiles::migrate(json!({}));
+    e.set_background(true);
+    assert!(!e.hidden_in_menu_bar());
+    e.settings["menuBarOnly"] = json!(true);
+    assert!(e.hidden_in_menu_bar());
+    assert_eq!(toggle_action("off", true, true), Some("start_control"));
+    assert_eq!(toggle_action("active", true, true), Some("stop"));
+    assert_eq!(toggle_action("arming", true, true), Some("stop"));
+    assert_eq!(toggle_action("preview", true, true), Some("activate"));
+    assert_eq!(toggle_action("active", false, true), Some("pause"));
+    e.set_background(false);
+    assert!(!e.hidden_in_menu_bar());
+}
+
+#[test]
+fn login_items_keep_argus_in_the_menu_bar_without_overwriting_preferences() {
+    let mut e = Engine::default();
+    e.settings = profiles::migrate(json!({}));
+    e.set_background(true);
+    for status in [
+        Login::Off,
+        Login::Missing,
+        Login::Unsupported,
+        Login::Enabled,
+        Login::Approval,
+    ] {
+        e.login = status;
+        assert_eq!(
+            e.hidden_in_menu_bar(),
+            matches!(status, Login::Enabled | Login::Approval)
+        );
+        assert_eq!(e.settings["menuBarOnly"], false);
+    }
+    e.login = Login::Off;
+    assert!(!e.hidden_in_menu_bar());
+    e.settings["menuBarOnly"] = json!(true);
+    assert!(e.hidden_in_menu_bar());
 }

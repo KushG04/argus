@@ -3,7 +3,7 @@
 set -eu
 cd "$(dirname "$0")"
 bundle=src-tauri/target/release/bundle/macos/Argus.app
-codesign --verify --strict "$bundle"
+sh sign-local.sh
 if pgrep -x argus >/dev/null; then
     echo "Quit Argus from the menu bar before updating. Closing its window keeps it running." >&2
     exit 1
@@ -13,3 +13,4 @@ elif [ "$?" -ne 1 ]; then
 fi
 ditto "$bundle" ../Argus.app
 codesign --verify --strict ../Argus.app
+cmp "$bundle/Contents/MacOS/argus" ../Argus.app/Contents/MacOS/argus

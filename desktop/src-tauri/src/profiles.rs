@@ -7,6 +7,9 @@ pub fn migrate(mut config: Value) -> Value {
         config["profiles"] = json!([base, base, base]);
         config["selected"] = json!(0);
     }
+    if config.is_object() && !config["menuBarOnly"].is_boolean() {
+        config["menuBarOnly"] = json!(false);
+    }
     config
 }
 
@@ -82,6 +85,9 @@ pub fn validate(config: &Value) -> Result<&Value, String> {
 #[test]
 fn migration_and_validation() {
     let mut c = migrate(json!({"camera":2,"shortcuts":"alternate"}));
+    assert_eq!(c["menuBarOnly"], false);
+    c["menuBarOnly"] = json!(true);
+    assert_eq!(migrate(c.clone()), c);
     assert_eq!(c["camera"], 2);
     assert_eq!(c["shortcuts"], "alternate");
     assert_eq!(validate(&c).unwrap()["kind"], "one-euro");

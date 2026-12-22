@@ -33,6 +33,7 @@ export function Motion({
   return (
     <article>
       <h2>Motion & calibration</h2>
+      <p>Adjust movement and tap detection for the selected profile.</p>
       <fieldset disabled={disabled}>
         <label>
           Motion profile
@@ -110,6 +111,7 @@ export function Motion({
             </select>
           </label>
         )}
+        <h3>Calibration</h3>
         <p>
           {p.neutral ? "Calibrated" : "Default region"} ·{" "}
           {Math.round((p.bounds[2] - p.bounds[0]) * 100)}% ×{" "}
@@ -117,22 +119,24 @@ export function Motion({
           <br />
           Pinch {p.pinch.toFixed(2)} · Release {p.release.toFixed(2)}
         </p>
-        <button className="primary" onClick={begin}>
-          Calibrate profile {index + 1}
-        </button>
-        <button
-          className="secondary"
-          onClick={() =>
-            update({
-              bounds: [0.12, 0.12, 0.88, 0.88],
-              neutral: undefined,
-              pinch: 0.27,
-              release: 0.43,
-            })
-          }
-        >
-          Reset region and pinch
-        </button>
+        <div className="profile-actions">
+          <button className="primary" onClick={begin}>
+            Calibrate profile {index + 1}
+          </button>
+          <button
+            className="secondary"
+            onClick={() =>
+              update({
+                bounds: [0.12, 0.12, 0.88, 0.88],
+                neutral: undefined,
+                pinch: 0.27,
+                release: 0.43,
+              })
+            }
+          >
+            Reset region and pinch
+          </button>
+        </div>
       </fieldset>
     </article>
   );

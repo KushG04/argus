@@ -10,6 +10,7 @@ import {
   Power,
   Pause,
   ExternalLink,
+  SlidersHorizontal,
   Keyboard,
   Activity,
   Hand,
@@ -23,11 +24,13 @@ type Config = {
   selected: number;
   profiles: Profile[];
   shortcuts: string;
+  menuBarOnly: boolean;
   camera: number;
   fps: number;
   mode: string;
 };
 type Snapshot = {
+  login: "off" | "enabled" | "approval" | "missing" | "unsupported";
   keys: string[];
   permissions: Record<string, boolean>;
   settings: Config;
@@ -74,9 +77,18 @@ function Standby() {
     </svg>
   );
 }
+const sections = [
+  ["General", SlidersHorizontal],
+  ["Camera & cursor", Video],
+  ["Motion & calibration", Hand],
+  ["Permissions", ShieldCheck],
+] as const;
+type Section = (typeof sections)[number][0];
+
 function App() {
   const [data, set] = useState<Snapshot>(),
     [prefs, tab] = useState(false),
+    [section, selectSection] = useState<Section>("General"),
     [error, fail] = useState(""),
     [busy, wait] = useState(false);
   useEffect(() => {
@@ -134,7 +146,12 @@ function App() {
       wait(false);
     }
   }
-  if (!data) return <main className={prefs ? "" : "tracking"}>{error || "Connecting to Argus…"}</main>;
+  if (!data)
+    return (
+      <main className={prefs ? "" : "tracking"}>
+        {error || "Connecting to Argus…"}
+      </main>
+    );
   const { frame: f, settings: c, keys, permissions } = data,
     off = ["off", "error"].includes(f.state),
     active = ["active", "arming"].includes(f.state),
@@ -161,6 +178,7 @@ function App() {
       await invoke("control", { action: "stop" });
       await invoke("configure", { value: change(guide.result) });
       set(await invoke<Snapshot>("status"));
+      selectSection("Motion & calibration");
       tab(true);
     } catch (e) {
       fail(String(e));
@@ -168,6 +186,13 @@ function App() {
       wait(false);
     }
   }
+  const update = (patch: Partial<Config>) =>
+    call("configure", { value: { ...c, ...patch } });
+  const loginRegistered = data.login === "enabled" || data.login === "approval";
+  const menuBar = c.menuBarOnly || loginRegistered;
+  const alternate = c.shortcuts === "alternate";
+  const shortcutChanged =
+    safe && alternate !== keys.includes("Command+Option+G");
   const action = (action: string) => call("control", { action });
   return (
     <>
@@ -213,108 +238,288 @@ function App() {
         )}
         {permissions.pending && missing && (
           <aside role="alert">
-            macOS hasn't confirmed {missing} for this copy of Argus. Check
-            Settings, then enable control again.
+            Argus needs {missing} for mouse control. After a rebuild, macOS may
+            still list an older copy.{" "}
+            <button
+              className="inline-link"
+              onClick={() => {
+                selectSection("Permissions");
+                tab(true);
+              }}
+            >
+              Review permissions
+            </button>
           </aside>
         )}
         {prefs ? (
-          <div className="grid settings">
-            <Motion
-              index={c.selected}
-              profile={profile}
-              disabled={!off || busy}
-              select={(selected) =>
-                call("configure", { value: { ...c, selected } })
-              }
-              update={(patch) => call("configure", { value: change(patch) })}
-              begin={() => {
-                tab(false);
-                action("calibrate");
-              }}
-            />
-            <div className="rail">
-              <article>
-                <h2>Tracking preferences</h2>
-                <p>
-                  {off
-                    ? "Changes save automatically on this Mac."
-                    : "Stop the camera to change settings."}
-                </p>
-                {(
-                  [
-                    ["camera", "Camera index", [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]],
-                    ["fps", "Target frame rate", [15, 30, 60]],
-                    ["mode", "Cursor movement", ["absolute", "relative"]],
-                    ["shortcuts", "Shortcut set", ["standard", "alternate"]],
-                  ] as const
-                ).map(([key, label, options]) => (
-                  <label key={key}>
-                    {label}
-                    <select
-                      disabled={!off || busy}
-                      value={c[key]}
-                      onChange={(e) =>
-                        call("configure", {
-                          value: {
-                            ...c,
-                            [key]:
-                              key === "mode" || key === "shortcuts"
-                                ? e.target.value
-                                : Number(e.target.value),
-                          },
-                        })
-                      }
-                    >
-                      {options.map((o) => (
-                        <option key={o} value={o}>
-                          {o}
-                          {key === "fps" ? " FPS" : ""}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                ))}
-                <p>
-                  Absolute maps your hand to the display. Relative moves from
-                  the current cursor position. Shortcut changes apply after
-                  relaunch. Standard uses ⌘ ⇧ G and ⌘ ⇧ Esc. Alternate uses ⌘ ⌥
-                  G and ⌘ ⌥ K.
-                </p>
-                {!off && (
-                  <button onClick={() => action("stop")}>Stop camera</button>
-                )}
-              </article>
-              <article>
-                <h2>macOS permissions</h2>
-                <p>
-                  Open System Settings to review access. Camera is needed for
-                  tracking. Mouse control also uses Accessibility and Input
-                  Monitoring.
-                </p>
-                {[
-                  ["Camera", "Camera"],
-                  ["Accessibility", "Accessibility"],
-                  ["Input Monitoring", "ListenEvent"],
-                ].map(([label, kind]) => (
-                  <button
-                    className="line"
-                    key={kind}
-                    onClick={() => call("permission", { kind })}
-                  >
-                    {label}
-                    {kind in permissions && (
-                      <small>
-                        {permissions[kind] ? "Granted" : "Not granted"}
-                      </small>
-                    )}
-                    <ExternalLink />
+          <div className="preferences">
+            <nav aria-label="Settings sections">
+              {sections.map(([name, Icon]) => (
+                <button
+                  key={name}
+                  aria-current={section === name ? "page" : undefined}
+                  onClick={() => selectSection(name)}
+                >
+                  <Icon />
+                  {name}
+                </button>
+              ))}
+              <p>Settings save automatically on this Mac.</p>
+            </nav>
+            <div className="settings-body">
+              {!off && section !== "Permissions" && (
+                <div className="settings-notice">
+                  <span>
+                    Stop the camera to change tracking, profiles or shortcuts.
+                  </span>
+                  <button disabled={busy} onClick={() => action("stop")}>
+                    Stop camera
                   </button>
-                ))}
-                <p>
-                  Access refreshes every two seconds. After granting access,
-                  return to Tracking and enable control again.
-                </p>
-              </article>
+                </div>
+              )}
+              {section === "General" && (
+                <>
+                  <article>
+                    <h2>App behavior</h2>
+                    <label className="option">
+                      <span>
+                        Launch at login
+                        <span className="hint">
+                          {data.login === "unsupported"
+                            ? "Requires macOS 13 or later."
+                            : "Open Argus in the menu bar when you sign in to this Mac. The camera stays off until you start tracking."}
+                        </span>
+                      </span>
+                      <input
+                        type="checkbox"
+                        role="switch"
+                        aria-label="Launch at login"
+                        checked={loginRegistered}
+                        disabled={busy || data.login === "unsupported"}
+                        onChange={(e) =>
+                          call("set_login", { enable: e.target.checked })
+                        }
+                      />
+                    </label>
+                    {data.login === "approval" && (
+                      <p role="status" className="login-notice">
+                        Allow Argus in macOS Login Items to finish setup.
+                      </p>
+                    )}
+                    {data.login === "missing" && (
+                      <p role="status" className="login-notice">
+                        macOS could not find this login item. Check the current
+                        Argus.app in Login Items.
+                      </p>
+                    )}
+                    {data.login !== "unsupported" && (
+                      <button
+                        className="inline-link"
+                        onClick={() => call("open_login_items", {})}
+                      >
+                        Open Login Items <ExternalLink />
+                      </button>
+                    )}
+                    <label className="option">
+                      <span>
+                        Menu bar mode
+                        <span className="hint">
+                          {loginRegistered
+                            ? "Launch at login keeps menu bar mode on. Turn off Launch at login to change this preference."
+                            : "Start in the menu bar and hide the Dock icon when you close the window."}
+                        </span>
+                      </span>
+                      <input
+                        type="checkbox"
+                        role="switch"
+                        aria-label="Menu bar mode"
+                        checked={menuBar}
+                        disabled={busy || loginRegistered}
+                        onChange={(e) =>
+                          update({ menuBarOnly: e.target.checked })
+                        }
+                      />
+                    </label>
+                    <p className="tip">
+                      With the window closed in menu bar mode, the control
+                      shortcut starts tracking or stops the camera. Choose Open
+                      Argus from the menu bar to return.
+                    </p>
+                    <button
+                      className="inline-link"
+                      disabled={busy}
+                      onClick={() => call("restore_menu_icon", {})}
+                    >
+                      Restore menu bar icon
+                    </button>
+                    <p className="tip">
+                      If the icon is still hidden, check System Settings → Menu
+                      Bar → Allow in the Menu Bar.
+                    </p>
+                  </article>
+                  <article>
+                    <h2>Keyboard shortcuts</h2>
+                    <label>
+                      Shortcut set
+                      <select
+                        disabled={!off || busy}
+                        value={c.shortcuts}
+                        onChange={(e) => update({ shortcuts: e.target.value })}
+                      >
+                        <option value="standard">Standard</option>
+                        <option value="alternate">Alternate</option>
+                      </select>
+                    </label>
+                    <div className="line">
+                      Toggle mouse control{" "}
+                      <kbd>{alternate ? "⌘ ⌥ G" : "⌘ ⇧ G"}</kbd>
+                    </div>
+                    <div className="line">
+                      Emergency stop{" "}
+                      <kbd>{alternate ? "⌘ ⌥ K" : "⌘ ⇧ Esc"}</kbd>
+                    </div>
+                    <p className="tip">
+                      {shortcutChanged
+                        ? "Quit and reopen Argus to activate the selected shortcuts."
+                        : "Shortcut changes take effect after you quit and reopen Argus."}
+                    </p>
+                  </article>
+                </>
+              )}
+              {section === "Camera & cursor" && (
+                <>
+                  <article>
+                    <h2>Camera</h2>
+                    <p>These settings apply to all three motion profiles.</p>
+                    <label>
+                      Camera index
+                      <select
+                        disabled={!off || busy}
+                        value={c.camera}
+                        onChange={(e) =>
+                          update({ camera: Number(e.target.value) })
+                        }
+                      >
+                        {Array.from({ length: 10 }, (_, i) => (
+                          <option key={i} value={i}>
+                            Camera {i}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      Target frame rate
+                      <select
+                        disabled={!off || busy}
+                        value={c.fps}
+                        onChange={(e) =>
+                          update({ fps: Number(e.target.value) })
+                        }
+                      >
+                        {[15, 30, 60].map((fps) => (
+                          <option key={fps} value={fps}>
+                            {fps} FPS
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </article>
+                  <article>
+                    <h2>Cursor</h2>
+                    <label>
+                      Movement mode
+                      <select
+                        disabled={!off || busy}
+                        value={c.mode}
+                        onChange={(e) => update({ mode: e.target.value })}
+                      >
+                        <option value="absolute">Absolute</option>
+                        <option value="relative">Relative</option>
+                      </select>
+                    </label>
+                    <p className="tip">
+                      {c.mode === "absolute"
+                        ? "Your fingertip position maps directly to the display using your calibrated region."
+                        : "The pointer moves from its current position as your hand moves."}
+                    </p>
+                  </article>
+                </>
+              )}
+              {section === "Motion & calibration" && (
+                <Motion
+                  index={c.selected}
+                  profile={profile}
+                  disabled={!off || busy}
+                  select={(selected) => update({ selected })}
+                  update={(patch) =>
+                    call("configure", { value: change(patch) })
+                  }
+                  begin={() => {
+                    tab(false);
+                    action("calibrate");
+                  }}
+                />
+              )}
+              {section === "Permissions" && (
+                <article>
+                  <h2>macOS permissions</h2>
+                  <p>
+                    Select a permission to open Privacy &amp; Security in System
+                    Settings.
+                  </p>
+                  {[
+                    ["Camera", "Camera", "Capture video for hand tracking."],
+                    [
+                      "Accessibility",
+                      "Accessibility",
+                      "Send pointer, keyboard and media commands.",
+                    ],
+                    [
+                      "Input Monitoring",
+                      "ListenEvent",
+                      "Detect Escape while control is active.",
+                    ],
+                  ].map(([label, kind, hint]) => (
+                    <button
+                      className="permission-row"
+                      key={kind}
+                      onClick={() => call("permission", { kind })}
+                    >
+                      <span>
+                        {label}
+                        <span className="hint">{hint}</span>
+                      </span>
+                      {kind in permissions && (
+                        <small className={permissions[kind] ? "" : "missing"}>
+                          {permissions[kind] ? "Granted" : "Not granted"}
+                        </small>
+                      )}
+                      <ExternalLink />
+                    </button>
+                  ))}
+                  {missing && (
+                    <div className="access-help">
+                      <strong>Already enabled in macOS?</strong>
+                      <p>
+                        Reveal the running copy of Argus. If macOS lists an old
+                        copy, remove the stale entry and add this app under{" "}
+                        {missing}. Quit and reopen Argus, then enable control
+                        again.
+                      </p>
+                      <button
+                        className="inline-link"
+                        onClick={() => call("reveal_app", {})}
+                      >
+                        Show Argus.app in Finder <ExternalLink />
+                      </button>
+                    </div>
+                  )}
+                  <p className="tip">
+                    Access refreshes automatically. Granting access never starts
+                    mouse control.
+                  </p>
+                </article>
+              )}
             </div>
           </div>
         ) : (
@@ -453,7 +658,13 @@ function App() {
                         Stop camera
                       </button>
                     )}
-                    <button className="line" onClick={() => tab(true)}>
+                    <button
+                      className="line"
+                      onClick={() => {
+                        selectSection("Motion & calibration");
+                        tab(true);
+                      }}
+                    >
                       {filters[profile.kind]} · Profile {c.selected + 1} ·{" "}
                       {c.mode} <ChevronRight />
                     </button>
@@ -503,10 +714,14 @@ function App() {
             </div>
           </div>
         )}
-        <p className="note">
-          Closing the window keeps Argus running. Use the menu bar icon to
-          reopen or quit.
-        </p>
+        {!prefs && (
+          <p className="note">
+            {menuBar
+              ? "Menu bar mode is on. Closing this window keeps the current session running."
+              : "Closing the window keeps Argus running."}{" "}
+            Use the menu bar icon to reopen or quit.
+          </p>
+        )}
       </main>
     </>
   );

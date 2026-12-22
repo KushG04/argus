@@ -7,6 +7,7 @@
     "windows": [
       {
         "title": "Argus",
+        "visible": false,
         "width": 1080,
         "height": 735,
         "minWidth": 880,

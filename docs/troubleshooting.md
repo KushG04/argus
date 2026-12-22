@@ -10,11 +10,27 @@ Open `Argus.app` in the project root. Closing its window hides it. Choose **Open
 - After a desktop edit, follow [Build The Desktop App](../README.md#build-the-desktop-app). Quit Argus before replacing the bundle.
 - If you moved the checkout, rebuild so the app can find the engine at its new path.
 
+## Menu Bar Mode
+
+If the menu bar icon is missing, check **System Settings → Menu Bar → Allow in the Menu Bar → Argus** on macOS 26. Toggle Argus off and back on if already enabled. This switch controls icon visibility separately from Argus startup settings. Double-click the project-root `Argus.app` in Finder to reopen the dashboard while Argus is running. Choose **Settings → General → Restore menu bar icon** to refresh the item.
+
+If the Dock icon is hidden, choose **Open Argus** from the menu bar. To restore the usual startup window, turn off **Settings → General → Menu bar mode**. Closing a window preserves the current session. Choose **Stop camera** to leave Argus idle, or **Quit Argus** to exit completely. If you quit, reopen the project copy before using the shortcut.
+
+If turning off ChatGPT in macOS also hides Argus, leave both enabled there. To hide only ChatGPT, choose **Dock** in [ChatGPT’s own display settings](https://help.openai.com/en/articles/9703738-chatgpt-macos-app-release-notes). This leaves the macOS association in place. To test independent startup, choose **Quit Argus**, open the project copy directly from Finder, then check whether Argus stays visible when you turn off ChatGPT in macOS. A [reported macOS Tahoe issue](https://github.com/steipete/CodexBar/issues/1440) can cause a saved association to persist across launches.
+
+If the dashboard appears unexpectedly on launch, check for a shortcut conflict. Open **Settings → Permissions** to review access if the dashboard appears during activation.
+
+## Launch At Login
+
+In **Settings → General**, choose **Open Login Items** and check that macOS allows Argus. If the app moved or was replaced, turn Launch at login off and on in the current copy to register it again. Launch requires a signed app bundle and macOS 13 or later. For this development build, keep the checkout and its Python environment where they were built.
+
 ## Permissions After A Rebuild
 
-1. Quit other copies of Argus and open the project copy. Start camera to check Camera access.
+Switching from ad hoc signing to [Stable Local Signing](../README.md#updating-local-builds) may require a fresh approval. Keep using the same Keychain identity and update script. If the fingerprint file is missing, restore the existing certificate’s SHA-1 fingerprint as 40 hexadecimal characters in `.tools/argus-signing.sha1`. You can find it under **Argus Local Development** in Keychain Access.
+
+1. Quit other copies of Argus and open the project copy. Under **Settings → Permissions**, choose **Show Argus.app in Finder** if access is missing. Keep that Finder window open so you can identify this exact bundle.
 2. Choose **Enable mouse control**. In **System Settings → Privacy & Security**, check Accessibility and Input Monitoring for Argus.
-3. If both switches are on but activation still fails after a rebuild, quit Argus. The old entry may refer to a previous signature. Remove the stale Argus entry where macOS offers that option, then add the current project copy or approve the prompt when enabling again.
+3. If both switches are on but activation still fails after a rebuild, quit Argus. The old entry may refer to a previous signature. Remove the stale Argus entry where macOS offers that option, then use **+** to select the copy revealed in Finder or approve the prompt when enabling again. Check each missing permission separately.
 4. Quit and reopen Argus, then explicitly enable control again. If the dashboard reports a shortcut conflict, select the alternate shortcut set in Settings with the camera stopped and restart Argus.
 
 ## Missed Taps
